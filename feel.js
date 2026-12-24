@@ -14,7 +14,7 @@ export class DressFeel{
 }
 export class Feel{
   constructor(buf,A){const n=this.n=new Uint16Array(buf,0,1)[0],P=this.P=A.pants.geometry.attributes.position;if(n!==P.count)throw new Error("압력 지도와 옷의 점 수가 다르다");
-    this.waist=Array.from(new Uint16Array(buf,2,8),v=>v/1000);this.D=new Int16Array(buf,18,3*n);this.map=new Uint8Array(buf,18+6*n,8*n);this.gap=new Uint8Array(buf,18+14*n,n);this.p0=P.array.slice();this.easy=A.cloth.geometry.attributes.easy;this.easy.array.fill(0);this.w=new Float32Array(8);this.w[0]=1;this.u=0;this.steps=0;this.last=null;this.t=9;this.drawn=-1;
+    this.waist=Array.from(new Uint16Array(buf,2,8),v=>v/1000);this.D=new Int16Array(buf,18,3*n);this.map=new Uint8Array(buf,18+6*n,8*n);this.gap=new Uint8Array(buf,18+14*n,n);this.more=buf.byteLength>=18+39*n?new Uint8Array(buf,18+15*n,24*n):null;this.mode="press";this.p0=P.array.slice();this.easy=A.cloth.geometry.attributes.easy;this.easy.array.fill(0);this.w=new Float32Array(8);this.w[0]=1;this.u=0;this.steps=0;this.last=null;this.t=9;this.drawn=-1;
     let top=-9;for(let i=0;i<n;i++)top=Math.max(top,this.p0[3*i+1]);this.top=top;let s=0,m=0;for(let i=0;i<n;i++)if(this.p0[3*i+1]>top-.022){s+=this.D[3*i+1];m++}this.down=-s/m/1e4;
     // 허리 둘레의 몸 점: 살이 올라오는 곳
     const B=this.B=A.body.geometry.attributes,q=B.position;this.b0=q.array.slice();this.n0=B.normal.array.slice();this.ids=[];for(let i=0;i<q.count;i++)if(Math.abs(q.getX(i))<.22&&Math.abs(q.getY(i)-top)<.14)this.ids.push(i);this.h=-1}
@@ -26,7 +26,10 @@ export class Feel{
     else{this.last=null;if(act==="sit")this.u=Math.max(this.u,sit);else{this.u=Math.max(0,this.u-dt/.5);this.steps=0}if(act==="sit"&&sit>.95)this.steps=STEPS}
     const u=this.down>.015?this.u:1;if(Math.abs(u-this.drawn)>1e-3){this.drawn=u;const a=this.P.array,o=this.p0,D=this.D;for(let i=0;i<this.n;i++){const g=u*1e-4*sm(o[3*i+1],.12,.45);for(let c=0;c<3;c++)a[3*i+c]=o[3*i+c]+g*D[3*i+c]}this.P.needsUpdate=true}
     this.paint();this.flesh(u)}
-  paint(){const a=this.easy.array,n=this.n,W=this.w;for(let i=0;i<n;i++){let p=0;for(let k=0;k<8;k++)if(W[k]>.01)p+=W[k]*this.map[k*n+i];const r=Math.min(1,Math.max(0,(p/100-.35)/1.15));a[i]=r>.03?-r:Math.min(1,Math.max(0,(this.gap[i]-20)/50));if(a[i]<0)a[i]*=sm(this.p0[3*i+1],.12,.3)/* 발등에 쌓인 천의 무게는 조임이 아니라서 뺀다 */}this.easy.needsUpdate=true}
+  // 늘어남(노랑), 당기는 힘(보라)은 진할수록 크고, 닿는 곳은 초록으로 칠한다
+  paint(){const a=this.easy.array,n=this.n,W=this.w,M={stretch:[0,.2,1,6],pull:[1,2,15,120],touch:[2,.1,5,8]}[this.mode];
+    if(M&&this.more){const[o,u,lo,hi]=M;for(let i=0;i<n;i++){let p=0;for(let k=0;k<8;k++)if(W[k]>.01)p+=W[k]*this.more[(8*o+k)*n+i];p*=u;a[i]=o===2?Math.min(1,Math.max(0,(hi-p)/(hi-lo))):-Math.min(1,Math.max(0,(p-lo)/(hi-lo)))}this.easy.needsUpdate=true;return}
+    for(let i=0;i<n;i++){let p=0;for(let k=0;k<8;k++)if(W[k]>.01)p+=W[k]*this.map[k*n+i];const r=Math.min(1,Math.max(0,(p/100-.35)/1.15));a[i]=r>.03?-r:Math.min(1,Math.max(0,(this.gap[i]-20)/50));if(a[i]<0)a[i]*=sm(this.p0[3*i+1],.12,.3)/* 발등에 쌓인 천의 무게는 조임이 아니라서 뺀다 */}this.easy.needsUpdate=true}
   flesh(u){let p=0;for(let k=0;k<8;k++)p+=this.w[k]*this.waist[k];const h=Math.min(.012,Math.max(0,p-.5)*.0095),y=this.top-this.down*u;if(Math.abs(h-this.h)<1e-4&&Math.abs(y-this.y)<1e-3)return;this.h=h;this.y=y;const P=this.B.position.array,N=this.B.normal.array,b=this.b0,m=this.n0;
     for(const i of this.ids){const j=3*i,d=b[j+1]-y,g=(c,s)=>Math.exp(-(((d-c)/s)**2)),e=h*(g(.018,.016)-.45*g(-.02,.016)),k=h*(-2*(d-.018)/.016**2*g(.018,.016)+.9*(d+.02)/.016**2*g(-.02,.016)),l=Math.hypot(m[j],m[j+2])||1;P[j]=b[j]+m[j]/l*e;P[j+2]=b[j+2]+m[j+2]/l*e;const Y=m[j+1]-k*l,L=Math.hypot(m[j],Y,m[j+2]);N[j]=m[j]/L;N[j+1]=Y/L;N[j+2]=m[j+2]/L}this.B.position.needsUpdate=this.B.normal.needsUpdate=true}
 }

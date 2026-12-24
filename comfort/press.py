@@ -59,9 +59,19 @@ def cloth(X,tri,corner=None,gsm=230,soft=None,elastic=None):
     r=X[tri] if corner is None else corner; a,b=r[:,1]-r[:,0],r[:,2]-r[:,0]; A=np.sqrt(np.maximum((a*a).sum(1)*(b*b).sum(1)-(a*b).sum(1)**2,0))/2; soft=np.ones(len(tri)) if soft is None else soft; w=np.ones(len(tri)) if elastic is None else np.where(elastic,1e3,1)
     FM.KEEP.clear(); c=FM.Cloth.__new__(FM.Cloth); c.K=K; c.x=f(X); c.t=i4(tri); c.n=len(X); c.gsm=gsm; E=np.sort(np.vstack([tri[:,[k,(k+1)%3]] for k in range(3)]),1); c.e,at=np.unique(E,axis=0,return_inverse=True); at=at.ravel(); c.e=i4(c.e); n=len(c.e)
     c.va=np.zeros(c.n); [np.add.at(c.va,tri[:,k],A/3) for k in range(3)]; c.w=f(1/np.maximum(c.va*gsm/1000,2e-6)); d=np.concatenate([np.linalg.norm(r[:,k]-r[:,(k+1)%3],axis=1) for k in range(3)]); w3=np.tile(w,3); c.l=np.maximum(np.bincount(at,d*w3,n)/np.bincount(at,w3,n),5e-4); c.es=np.bincount(at,np.tile(A*soft,3),n)/c.l**2*FM.CAL
+    c.ke=K*np.bincount(at,np.tile(A*soft,3),n)/np.maximum(np.bincount(at,np.tile(A,3),n),1e-12)      # 변마다 천의 뻣뻣함(N/m). 당기는 힘 = 늘어난 비율 x 이 값
     opp=tri[:,[2,0,1]].T.ravel(); o=np.argsort(at,kind="stable"); s=at[o]; j=np.flatnonzero(s[1:]==s[:-1]); p,q=opp[o[j]],opp[o[j+1]]; ok=p!=q; H=i4(np.c_[c.e[s[j]],p,q][ok])      # 접히는 선: 변 하나를 나눠 가진 두 삼각형
     L.cloth_init(0,c.n,n,len(H),len(tri),ptr(c.x),ptr(c.w),ptr(c.e),ptr(f(c.l)),ptr(H),ptr(c.t),ptr(c.x.copy()),ptr(f(X))); L.cloth_set(0,F(K),F(K*.12),F(5e-6),F(MU),F(.0025),F(.3),F(8),F(0),F(LIM)); L.cloth_edge(0,ptr(f(c.es))); L.cloth_sweeps(0,4); L.cloth_grip(0,1); c.loose=np.zeros(n,np.uint8) if elastic is None else np.array(np.bincount(at,np.tile(elastic,3),n)>0,np.uint8); L.cloth_loose(0,ptr(c.loose)); return c
 
+def gap(x,V,T,k=12):
+    """점 x 에서 몸 표면까지의 거리(m). 가까운 삼각형 k 개와 정확히 잰다"""
+    o=V[T].mean(1); best=np.full(len(x),9.)
+    for j in cKDTree(o).query(x,k=k)[1].T:
+        a,b,c=(V[T[j,i]] for i in range(3)); ab,ac,ap=b-a,c-a,x-a; d=lambda p,q:np.einsum("ij,ij->i",p,q); aa,bb,cc,e,f_=d(ab,ab),d(ab,ac),d(ac,ac),d(ap,ab),d(ap,ac); D=np.maximum(aa*cc-bb*bb,1e-18); v,w=(cc*e-bb*f_)/D,(aa*f_-bb*e)/D; ins=(v>=0)&(w>=0)&(v+w<=1); q=np.where(ins[:,None],a+ab*v[:,None]+ac*w[:,None],np.inf); m=np.where(ins,np.linalg.norm(np.where(ins[:,None],x-q,0),axis=1),9.)
+        for p,q_ in ((a,b),(b,c),(c,a)): u=q_-p; t=np.clip(d(x-p,u)/np.maximum(d(u,u),1e-18),0,1); m=np.minimum(m,np.linalg.norm(x-p-u*t[:,None],axis=1))
+        best=np.minimum(best,m)
+    return best
+TOUCH=.005                           # 몸에서 5mm 안이면 닿은 것으로 본다(천 두께와 충돌 여유 2.5mm 포함)
 def measure(c,P,name,band=None,sub=SUB):
     """옷 c 를 몸 P 에 입히고 동작까지 움직여 부위별 압력을 잰다. band: 허리에 묶이는 점(바지, 치마). 없으면 어깨에 걸리는 옷으로 본다"""
     X=c.x.copy(); D=P.motion(name); N=len(P.v); off=f(np.where(P.arm>.3,-1.,0.) if band is not None else np.where(P.hand,-1.,0.))       # 바지는 팔을, 윗옷은 굽은 손가락을 뺀다(소매 끝이 걸린다)
@@ -90,6 +100,10 @@ def measure(c,P,name,band=None,sub=SUB):
         area=c.va[m].sum()
         if area<.004: continue                                   # 40cm² 보다 적게 덮으면 그 부위를 입지 않은 것
         g=m&~wide; share=1-c.va[g].sum()/area; s=np.minimum(sm[g],np.percentile(sm[g],98)) if g.any() else np.zeros(1); out[k]=dict(kPa=round(float((s*c.va[g]).sum()/max(c.va[g].sum(),1e-9)),2),use=bool(share<=SHARE),overstretched_pct=round(100*float(share),1))
+    # 늘어남(원래 길이보다 늘어난 비율), 당기는 힘(응력, 천 1m 폭에 걸리는 힘 N/m), 닿는 곳. 압력과 같은 순간에 잰다
+    up=np.maximum(st,0); big=lambda v:(lambda o:(np.maximum.at(o,c.e[:,0],v),np.maximum.at(o,c.e[:,1],v),o)[2])(np.zeros(c.n)); av=lambda v:np.array([(v[j]*c.va[j]).sum()/c.va[j].sum() for j in cKDTree(c.x).query_ball_point(c.x,.02)]); c.stretch,c.pull=av(big(up)),av(big(up*c.ke)); keep=P.arm<=.3 if band is not None else ~P.hand; Vb=np.asarray(D[-1],float); c.gap=gap(np.asarray(c.x,float),Vb,P.t[keep[P.t].all(1)])
+    for k,m in sel.items():
+        if k in out and m.any(): out[k].update(stretch_pct=round(100*float(np.percentile(c.stretch[m],90)),1),pull_N_per_m=round(float(np.percentile(c.pull[m],90)),1),touch_pct=round(100*float(c.va[m&(c.gap<TOUCH)].sum()/c.va[m].sum())))
     y=X[:,1]-c.x[:,1]; low=X[:,1]<X[:,1].min()+.02
     if band is not None: out["허리"]["slip_cm"]=round(float(y[band].mean()*100),1)
     else: out["밑단"]=dict(rise_cm=round(float(-y[low].mean()*100),1))

@@ -14,10 +14,14 @@ def load(glb,kind):
     q=g.get(a["TEXCOORD_1"]).astype(float)[t]; e=np.vstack([q[:,k]-q[:,(k+1)%3] for k in range(3)]); l=np.concatenate([np.linalg.norm(v[t[:,k]]-v[t[:,(k+1)%3]],axis=1) for k in range(3)])    # 천 무늬 좌표 = 옷본 위치 / 무늬 크기. 무늬 크기를 되찾아 옷본을 얻는다
     u,w=np.abs(e[:,0]),np.abs(e[:,1]); A,B=(w<.05*u)&(u>1e-4),(u<.05*w)&(w>1e-4); s=np.array([np.median(l[A]/u[A]),np.median(l[B]/w[B])]); return X,tri,q*s,None
 def one(job):
-    glb,kind,gsm,name=job; t=time.time(); X,tri,cor,band=load(glb,kind); c=PR.cloth(X,tri,cor,gsm); r=PR.measure(c,PR.Body(glb),name,band); return name,r,(None if kind=="top" or "error" in r else (c.start,c.sm,c.x.copy())),time.time()-t
+    glb,kind,gsm,name=job; t=time.time(); X,tri,cor,band=load(glb,kind); c=PR.cloth(X,tri,cor,gsm); r=PR.measure(c,PR.Body(glb),name,band); return name,r,(None if kind=="top" or "error" in r else (c.start,c.sm,c.x.copy(),c.stretch,c.pull,c.gap)),time.time()-t
 def room(g,x):
     from scipy.spatial import cKDTree
     b=g.prim("Anny_Body"); B=g.get(b["attributes"]["POSITION"]).astype(float); t=g.get(b["indices"]).reshape(-1,3).astype(int); return np.clip(cKDTree(np.vstack([B,B[t].mean(1)])).query(x)[0]*1000,0,255).astype(np.uint8)
+def extra(G,i,j):
+    """압력 지도 뒤에 붙이는 세 가지 지도(각 8장): 늘어남 0.2%, 당기는 힘 2 N/m, 몸까지의 거리 0.1mm 단위 u8"""
+    if any(len(G[n][1])<6 for n in ("서기","걷기","계단","앉기","뛰기")): return b""
+    return b"".join(np.clip(G[n][1][k][q]*s,0,255).astype(np.uint8).tobytes() for k,s in ((3,500),(4,.5),(5,1e4)) for n,both in (("서기",0),("걷기",1),("계단",1),("앉기",0),("뛰기",1)) for q in (i,j)[:1+both])
 def feel(o,glb,got):
     """화면에서 옷에 물들일 압력 지도와 흘러내린 모양. 화면에 그리는 점 순서로 적는다
     u16 점 수, u16 허리 압력(Pa) 8개, i16 서 있을 때 옮겨 간 거리(0.1mm) xyz, u8 압력(10Pa) 지도 8장: 서기, 걷기 왼/오, 계단 왼/오, 앉기, 뛰기 왼/오, u8 서 있을 때 몸과 옷 사이(mm)"""
@@ -25,7 +29,7 @@ def feel(o,glb,got):
     g=GLB(glb); v=g.get(g.prim("pants_clean")["attributes"]["POSITION"]).astype(float); G={n:(r,d) for n,r,d,_ in got}; X=G["서기"][1][0]; t=cKDTree(X); i=t.query(v)[1]; j=t.query(v*[-1,1,1])[1]; m=[]; w=[]
     for n,both in (("서기",0),("걷기",1),("계단",1),("앉기",0),("뛰기",1)):
         for q in (i,j)[:1+both]: m.append(np.clip(G[n][1][1][q]*100,0,255).astype(np.uint8)); w.append(int(G[n][0]["허리"]["kPa"]*1000))
-    D=np.clip((G["서기"][1][2]-X)[i]*1e4,-32000,32000).astype("<i2"); o.parent.mkdir(parents=True,exist_ok=True); o.write_bytes(np.array([len(v),*w],"<u2").tobytes()+D.tobytes()+np.vstack(m).tobytes()+room(g,v+D/1e4).tobytes())
+    D=np.clip((G["서기"][1][2]-X)[i]*1e4,-32000,32000).astype("<i2"); o.parent.mkdir(parents=True,exist_ok=True); o.write_bytes(np.array([len(v),*w],"<u2").tobytes()+D.tobytes()+np.vstack(m).tobytes()+room(g,v+D/1e4).tobytes()+extra(G,i,j))
 def main():
     a=argparse.ArgumentParser(); a.add_argument("out",type=Path); a.add_argument("--body"); a.add_argument("--only"); a=a.parse_args(); D=json.loads((a.out/"items.json").read_text()); o=a.out/"comfort.json"; J=json.loads(o.read_text()) if o.is_file() else dict(items={}); ver=hashlib.sha256("".join(sha(PR.R/c) for c in CODE).encode()).hexdigest()
     J["assumed"]=dict(cloth_N_per_m=PR.K,friction=PR.MU,note="천의 뻣뻣함과 마찰은 가정한 값. 입어 보고 확인하지 않았다")
