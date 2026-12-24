@@ -108,9 +108,10 @@ def bake(views, spec, S):
         low = q["h"] - 1 - np.argmax(q["mask"][::-1], 0); my = np.minimum(my, np.interp(mx, X, np.where(q["mask"].any(0), low, 0)) - 4) if f in (0, 1) else my
         atlas[:, x0:x0 + Wb] = cv2.remap(q["img"], mx.astype(np.float32), my.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); slot["body", f] = (x0 + Wb / 2, 8); x0 += Wb
         for s, (O, I, _) in enumerate(L):
-            y1 = np.flatnonzero(O > .8 * O.max()).max() - 3; ya = np.flatnonzero(O * sc >= .97 * min(spec["shoulder"] / 2, O.max() * sc)).min(); yy, xx = np.mgrid[:H, :Ws].astype(float)
+            y1 = np.flatnonzero(O > .8 * O.max()).max() - 3; ya = np.flatnonzero(O * sc >= .97 * min(spec["shoulder"] / 2, O.max() * sc)).min(); yy, xx = np.mgrid[:H, :Ws].astype(float); g0 = np.flatnonzero(~np.isnan(I)); snug = len(g0) and ya > g0[0]
+            if snug: ya = np.flatnonzero(O >= .72 * O.max()).min()   # 늘려 입는 옷은 사진 속 어깨가 옷본보다 좁다. 어깨 끝을 사진에서 찾고 소매 폭도 옷본에 맞춰 늘린다
             my = np.clip(ya + (yy - 8) / PX / spec["sleeve"] * (y1 - ya), 0, y1); Y = np.arange(q["h"]); o = np.interp(my, Y, O) - 5; lim = np.maximum(o - np.interp(my, Y, I) - 4, 8)
-            d = o - fold(np.maximum(xx - 8, 0) / PX / sc, lim); mx = q["mid"] + (-d if s == 0 else d)
+            d = o - fold(np.maximum(xx - 8, 0) / PX / sc * (np.minimum(1, lim * sc / np.interp((yy - 8) / PX, np.linspace(0, spec["sleeve"], len(S)), S)) if snug else 1), lim); mx = q["mid"] + (-d if s == 0 else d)
             atlas[:, x0:x0 + Ws] = cv2.remap(q["img"], mx.astype(np.float32), my.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); slot["sleeve", f, s] = (x0 + 8, 8); x0 += Ws
     return atlas, slot
 
