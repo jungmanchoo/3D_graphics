@@ -244,7 +244,7 @@ def wrap(rad, half, u, ease, th):
     return o, steps(0)[1].sum() / 2 / half - 1
 
 
-def sew(views, spec, bv, bf, rows=72, N=36):
+def sew(views, spec, bv, bf, rows=72, N=36, cling=0, rc=None, legs=True):
     """앞판/뒤판을 사진 실루엣대로 만들고 옆선·안쪽선을 이어 몸 둘레에 두른다. UV = 사진 좌표."""
     fr = views[0]; h = fr["h"]; e = fr["ed"]; L = spec["length"] * CM; rise = spec["rise"] * CM
     # 몸 단면(중심, 반지름)을 높이별로
@@ -256,7 +256,7 @@ def sew(views, spec, bv, bf, rows=72, N=36):
     W, G = np.array(W), np.array(G)
     at = lambda T, y: np.array([np.interp(y, ys, T[:, i]) for i in range(T.shape[1])])
     gap = [y for y in ys if y > .5 * S and (np.abs(cut(bv, bf, y)[:, 0]) < .004).any()]
-    ycr = min(gap) - .012; top = ycr + rise; rc = int(round(rows * rise / L)); H = N // 2
+    ycr = min(gap) - .012; top = ycr + rise; rc = rc or int(round(rows * rise / L)); H = N // 2
     yrow = np.r_[np.linspace(top, ycr, rc + 1), np.linspace(ycr, top - L, rows - rc + 1)[1:]]
     prow = np.linspace(0, h - 1, rows + 1); E = np.stack([np.interp(prow, np.arange(h), e[:, i]) for i in range(4)], 1)
     legw = (E[:, 1] - E[:, 0] + E[:, 3] - E[:, 2]) / 2 / h * L; allw = (E[:, 3] - E[:, 0]) / h * L
@@ -268,13 +268,16 @@ def sew(views, spec, bv, bf, rows=72, N=36):
     u = np.linspace(0, 1, N + 1); ul = np.linspace(0, 1, H + 1)
     girth = lambda b: np.linalg.norm(np.diff(np.vstack([(c := b[2:, None] * np.c_[np.cos(th), np.sin(th)]), c[:1]]), axis=0), axis=1).sum()
     seg = lambda c: np.linalg.norm(np.diff(c, axis=0), axis=1).sum()
+    allw0, legw0 = allw, legw; allw, legw = allw.copy(), legw.copy()   # cling: 늘려 입는 옷(레깅스). 몸보다 작은 줄은 몸에서 cling(m)만큼 뜬 둘레로 그린다. 진짜 옷 크기는 allw0, legw0
     fu = fl = 1.0
     for it in range(9):
         P = np.zeros((2, 2, rows + 1, H + 1, 3)); body_g = np.zeros(rows + 1)          # [앞/뒤][+x/-x][행][바깥->안]
         for r, y in enumerate(yrow):
             g = at(G, np.clip(y, .085 * np.ptp(bv[:, 1]), ycr - .015));   # 발목 아래는 발 모양을 따라가지 않고 그대로 떨어짐
             lp, _ = wrap(g[2:], legw[r], ul, None, th); rx = max(lp[0][:, 0].max(), -min(lp[0][:, 0].min(), lp[1][:, 0].min()))
+            if cling and legs and r > rc: legw[r] = max(legw0[r], girth(g) / 2 + np.pi * cling); lp, _ = wrap(g[2:], legw[r], ul, None, th)
             cx = max(g[0], -min(lp[0][:, 0].min(), lp[1][:, 0].min()) + .002); w = at(W, max(y, ycr + .015)); w[0] = 0
+            if cling and r <= rc: allw[r] = max(allw0[r], girth(w) / 2 + np.pi * cling)
             wp, _ = wrap(w[2:], allw[r], u, None, th); sm = lambda a_: (lambda q: q * q * (3 - 2 * q))(np.clip((r / rc - a_) / (1 - a_), 0, 1))
             k = (sm(.68) * (1 - ul ** 3) + sm(.78) * ul ** 3)[:, None]; body_g[r] = girth(w) if r < rc else girth(g)
             for s_ in (0, 1):
@@ -300,7 +303,7 @@ def sew(views, spec, bv, bf, rows=72, N=36):
         ds = np.r_[np.full(rc, fu * rise / rc), np.full(rows - rc, fl * (L - rise) / (rows - rc))]
         dy = np.sqrt(np.maximum(ds ** 2 - d2, (.5 * ds) ** 2)); yrow = ycr + np.r_[np.cumsum(dy[:rc][::-1])[::-1], 0, -np.cumsum(dy[rc:])] if it < 8 else yrow
     real = lambda r, one: sum(seg(P[i, j, r]) for i in (0, 1) for j in ((0,) if one else (0, 1))) / 2
-    fit = {k: (2 * real(lv[k], k in ("thigh", "hem")) / CM, body_g[lv[k]] / CM) for k in ("waist", "hip", "thigh")}
+    fit = {k: (2 * (real(lv[k], k in ("thigh", "hem")) if not cling else (legw0 if k == "thigh" else allw0)[lv[k]]) / CM, body_g[lv[k]] / CM) for k in ("waist", "hip", "thigh")}
     V, F, UV = [], [], []; base = 0; SZ = 1024
     for s_, q in ((0, fr), (1, views[1] if len(views) > 1 else fr)):
         hh, ww = q["img"].shape[:2]; k = q["mask"]; X = np.arange(ww)
@@ -451,7 +454,13 @@ def process(row, a, rig_path):
             fold = max(1, spec["hip"] / (ratio["hip"] * spec["length"])) if k == "thigh" and "hip" in spec else 1
             spec.setdefault(k, x * spec["length"] * fold)
     if views:
-        v, f, uv, tex, after, fit, (short, link) = sew(views, spec, bv, bf)
+        cling = .004 if row.get("cling") or row.get("band") else 0; flat0 = None; band = bool(row.get("band"))   # band: 허리 고무줄. 허리만 몸에 맞춰 늘어나고 다리는 옷 치수 그대로
+        if band: flat0 = sew(views, spec, bv, bf)[0]
+        if cling and not band:                            # 레깅스는 허리까지 당겨 입으니 밑위가 15% 늘어난 것으로 그린다(추정. 상품 사진의 밑위 비율과 맞는다)
+            up = spec["rise"] * .15; big = dict(spec, rise=spec["rise"] + up, length=spec["length"] + up); flat0 = sew(views, spec, bv, bf, rc=int(round(72 * big["rise"] / big["length"])))[0]; spec = big
+        # flat0: 늘리기 전 옷. 압력은 이것과 비교해 잰다
+        v, f, uv, tex, after, fit, (short, link) = sew(views, spec, bv, bf, cling=cling, legs=not band)
+        if cling: spec.update({k: after[k] for k in after if k in spec and k != "length"}); np.savez(a.out / f"{row['sku']}.rest.npz", rest=flat0, tri=f)
         tol = float(row.get("max_stretch_pct") or 0) / 100   # 상품 페이지에 적힌 신축성만 인정. 없으면 0
         ko = dict(waist="허리", hip="엉덩이", thigh="허벅지"); bad = [f"{ko[k]} {g_ - b_:.1f}cm" for k, (g_, b_) in fit.items() if g_ * (1 + tol) < b_ - .5]
         if bad:
@@ -476,7 +485,7 @@ def process(row, a, rig_path):
     if views:
         pA["TEXCOORD_0"] = rig.add(uv, "VEC2"); pants["indices"] = rig.add(f.astype(np.uint32).ravel(), "SCALAR", 34963)
         set_texture(rig, pants, tex, "image/jpeg")
-        c4 = np.ones((len(v), 4), np.float32); c4[short] = [1, .25, .2, 1]; pA["COLOR_0"] = rig.add(c4, "VEC4")   # 몸보다 작은 부분은 빨강
+        c4 = np.ones((len(v), 4), np.float32); c4[short & (not cling)] = [1, .25, .2, 1]; pA["COLOR_0"] = rig.add(c4, "VEC4")   # 몸보다 작은 부분은 빨강
     wv, wf = weld(v, f)
     # 뼈대 가중치: 가까운 몸 정점 4개에서 거리 가중 평균으로 전이
     dense = np.zeros((len(bv), int(J.max()) + 1)); np.add.at(dense, (np.arange(len(bv))[:, None], J), W)

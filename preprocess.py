@@ -12,7 +12,7 @@ from scipy import ndimage
 
 IMG = {".jpg", ".jpeg", ".png", ".webp"}
 # 부위별 단면(평평하게 눕혀 잰 폭) 또는 길이로 있을 수 있는 범위(cm)
-RANGE = dict(waist=(25, 65), hip=(35, 80), rise=(18, 45), thigh=(18, 50), hem=(10, 45), length=(60, 130))
+RANGE = dict(waist=(25, 65), hip=(35, 80), rise=(18, 45), thigh=(18, 50), hem=(8, 45), length=(60, 130))
 NAMES = [("thigh", "허벅|thigh"), ("hip", "엉덩|힙|hip"), ("rise", "밑위|앞밑위|rise"), ("hem", "밑단|hem|leg ?opening"),
          ("waist", "허리|waist"), ("length", "총장|총 ?길이|기장|outseam|length")]
 KID_RANGE = dict(waist=(18, 45), hip=(24, 65), rise=(14, 38), thigh=(13, 42), hem=(8, 40), length=(35, 105))

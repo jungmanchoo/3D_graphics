@@ -1,0 +1,48 @@
+// 운동 동작: 발을 바닥에 붙여 두고 골반, 가슴, 손이 지나갈 자리를 시각마다 적는다. 무릎과 팔꿈치는 길이에 맞춰 구한다
+import * as T from "three";
+const V=(x,y,z)=>new T.Vector3(x,y,z),R=Math.PI/180;
+// t 초, p 골반이 움직인 거리(m), h 골반이 도는 각, c 가슴이 도는 각(왼쪽이 +), b 앞으로 숙인 각, k 고개, r·l 오른손·왼손 자리(골반 높이가 0), d 채가 뻗는 방향
+const golf={foot:.25,loop:5.0,tool:"club",keys:[
+ {t:0,p:[0,-.05,-.06],h:0,c:0,b:30,k:0,r:[.02,-.11,.42],l:[.04,-.05,.41],d:[0,-.86,.52]},{t:.8,p:[0,-.05,-.06],h:0,c:0,b:30,k:0,r:[.02,-.11,.42],l:[.04,-.05,.41],d:[0,-.86,.52]},
+ {t:1.2,p:[-.03,-.05,-.06],h:-20,c:-50,b:29,k:0,r:[-.42,.02,.30],l:[-.38,.08,.32],d:[-.5,.85,.05]},{t:1.65,p:[-.05,-.05,-.06],h:-42,c:-92,b:28,k:-8,r:[-.30,.60,.04],l:[-.27,.60,.10],d:[.85,.2,-.45]},{t:1.8,p:[-.04,-.06,-.06],h:-40,c:-92,b:28,k:-8,r:[-.30,.60,.04],l:[-.27,.60,.10],d:[.85,.2,-.45]},
+ {t:2.0,p:[.03,-.07,-.05],h:0,c:-45,b:30,k:-4,r:[-.38,.04,.30],l:[-.33,.09,.33],d:[-.75,.6,-.2]},{t:2.12,p:[.06,-.05,-.04],h:35,c:8,b:30,k:0,r:[.04,-.10,.41],l:[.07,-.04,.40],d:[-.05,-.86,.5]},
+ {t:2.28,p:[.09,-.03,-.02],h:55,c:55,b:24,k:20,r:[.44,.08,.30],l:[.42,.03,.26],d:[.6,.75,.1]},{t:2.7,p:[.12,-.01,0],h:85,c:115,b:4,k:75,r:[.12,.64,-.22],l:[.06,.62,-.27],d:[-.60,-.35,.72]},{t:3.6,p:[.12,-.01,0],h:85,c:115,b:4,k:75,r:[.12,.64,-.22],l:[.06,.62,-.27],d:[-.60,-.35,.72]},
+ {t:4.05,p:[.07,-.03,-.03],h:42,c:58,b:18,k:35,r:[.40,.28,.26],l:[.40,.26,.20],d:[.35,.9,.1]},{t:4.7,p:[0,-.05,-.06],h:0,c:0,b:30,k:0,r:[.02,-.11,.42],l:[.04,-.05,.41],d:[0,-.86,.52]}]};
+const tennis={foot:.31,loop:3.5,tool:"racket",keys:[
+ {t:0,p:[0,-.09,-.04],h:0,c:0,b:20,k:0,r:[-.05,.18,.42],l:[.08,.26,.44],d:[.15,.72,.68]},{t:.45,p:[0,-.09,-.04],h:0,c:0,b:20,k:0,r:[-.05,.18,.42],l:[.08,.26,.44],d:[.15,.72,.68]},
+ {t:1.0,p:[-.08,-.11,-.04],h:-45,c:-88,b:12,k:0,r:[-.56,.36,-.10],l:[-.16,.36,.58],d:[-.35,.82,-.45]},{t:1.25,p:[-.05,-.12,-.03],h:-22,c:-58,b:13,k:0,r:[-.56,.0,.0],l:[-.05,.36,.55],d:[-.62,-.35,-.7]},
+ {t:1.42,p:[.03,-.09,0],h:15,c:2,b:12,k:0,r:[-.44,.12,.46],l:[.26,.34,.30],d:[-.88,.05,.32]},{t:1.6,p:[.07,-.06,.02],h:36,c:42,b:10,k:0,r:[.02,.40,.56],l:[.34,.28,.22],d:[-.15,.62,.77]},
+ {t:1.95,p:[.09,-.05,.02],h:48,c:78,b:7,k:10,r:[.27,.60,.12],l:[.36,.12,.10],d:[.35,.05,-.93]},{t:2.35,p:[.09,-.05,.02],h:48,c:78,b:7,k:10,r:[.27,.60,.12],l:[.36,.12,.10],d:[.35,.05,-.93]},
+ {t:3.1,p:[0,-.09,-.04],h:0,c:0,b:20,k:0,r:[-.05,.18,.42],l:[.08,.26,.44],d:[.15,.72,.68]}]};
+const up={p:[0,0,0],h:0,c:0,b:2,k:0,r:[-.24,-.02,.06],l:[.24,-.02,.06],d:[0,1,0]},low={p:[0,-.43,-.24],h:0,c:0,b:38,k:0,r:[-.15,-.02,.60],l:[.15,-.02,.60],d:[0,1,0]};
+const squat={foot:.2,loop:3.4,out:.35,keys:[{t:0,...up},{t:.4,...up},{t:1.4,...low},{t:1.9,...low},{t:2.8,...up}]};
+export const SPORT={squat,golf,tennis};
+// 시각 사이를 부드럽게 잇는다. 멈춘 곳을 지나쳐 출렁이지 않는다
+function curve(K,t,get){const n=K.length;if(t>=K[n-1].t)return get(K[n-1]);let i=0;while(i<n-2&&t>=K[i+1].t)i++;const s=q=>q<0||q>n-2?0:(get(K[q+1])-get(K[q]))/(K[q+1].t-K[q].t),m=q=>{const a=s(q-1),b=s(q);return a*b<=0?0:2*a*b/(a+b)},H=K[i+1].t-K[i].t,u=(t-K[i].t)/H,a=get(K[i]),b=get(K[i+1]),u2=u*u,u3=u2*u;return(2*u3-3*u2+1)*a+(u3-2*u2+u)*H*m(i)+(3*u2-2*u3)*b+(u3-u2)*H*m(i+1)}
+const v3=(K,t,k)=>V(...[0,1,2].map(i=>curve(K,t,q=>q[k][i])));
+function joint(a,to,l1,l2,pole){const d=to.clone().sub(a),L=Math.min(l1+l2-.004,Math.max(Math.abs(l1-l2)+.02,d.length()));d.normalize();const x=(l1*l1-l2*l2+L*L)/(2*L),h=Math.sqrt(Math.max(0,l1*l1-x*x)),n=pole.clone().addScaledVector(d,-pole.dot(d)).normalize();return[a.clone().addScaledVector(d,x).addScaledVector(n,h),a.clone().addScaledVector(d,L)]}
+export function sportPose(act,time,A){const S=SPORT[act],K=S.keys,t=time%S.loop,L=A.limbs,s=(A.hip.y)/.93,one=k=>curve(K,t,q=>q[k])*R,P=v3(K,t,"p").multiplyScalar(s),h=one("h"),c=one("c"),b=one("b");
+  const lean=new T.Quaternion().setFromAxisAngle(V(1,0,0),b),Q=lean.clone().multiply(new T.Quaternion().setFromAxisAngle(V(0,1,0),h)),C=lean.clone().multiply(new T.Quaternion().setFromAxisAngle(V(0,1,0),c)),o=[];for(let i=0;i<33;i++)o[i]={x:0,y:0,z:0,visibility:1};const set=(i,v)=>o[i]={x:v.x,y:-v.y,z:-v.z,visibility:1};
+  const rel=l=>l.home.clone().sub(A.hip),ends=[];
+  for(const[th,sh,hi,kn,an,g]of[[0,2,23,25,27,1],[1,3,24,26,28,-1]]){const a=P.clone().add(rel(L[th]).applyQuaternion(Q)),foot=V(g*S.foot*s,L[sh].home.y+L[sh].rest.y*L[sh].len-A.hip.y,0),turn=h*.5,pole=V(Math.sin(turn)+g*(S.out??.18),0,Math.cos(turn)),[k,e]=joint(a,foot,L[th].len,L[sh].len,pole);set(hi,a);set(kn,k);set(an,e)}
+  for(const[ua,fa,so,el,wr,g,key]of[[4,6,11,13,15,1,"l"],[5,7,12,14,16,-1,"r"]]){const r=rel(L[ua]),a=P.clone().add(r.clone().applyQuaternion(C)),to=v3(K,t,key).multiplyScalar(s),[e,w]=joint(a,to,L[ua].len,L[fa].len,V(g*.35,-1,-.25).applyQuaternion(C)),flat=P.clone().add(V(r.x,r.y,0).applyQuaternion(Q)),m=flat.clone().sub(a);set(so,flat);set(el,e.clone().add(m));set(wr,w.clone().add(m));ends.push(w)}
+  o.toe=[S.out?.3:h>0?Math.min(.5,h*.35)+.15:.15,S.out?-.3:h>0?Math.min(1.1,h*.75)-.1:-.1];o.bob=P.y;o.go=P.z;o.side=P.x;o.twist=c-h;o.look=one("k")-c;o.tool=S.tool&&{kind:S.tool,at:ends[1].clone().add(S.tool==="club"?ends[0]:ends[1]).multiplyScalar(.5).add(A.hip),dir:v3(K,t,"d").normalize()};return o}
+// 등뼈를 나눠 비틀고, 고개는 보던 곳을 보게 한다
+export function twistBody(A,lm){const b=A.spine??=[["spine04","spine03","spine02","spine01"],["neck01","neck02","neck03"]].map(l=>l.map(n=>A.body.skeleton.bones.find(q=>q.name.replace(/\W/g,"")===n)).filter(Boolean).map(q=>({q,rest:q.quaternion.clone()})));
+  const want=[lm?.twist??0,lm?.look??0];if(!A.bent&&!lm?.tool&&!want[0]&&!want[1]&&lm?.twist===undefined)return null;A.bent=lm?.twist!==undefined;const ax=V(0,1,0).applyQuaternion(A.root.quaternion);
+  b.forEach((l,i)=>{for(const{q,rest}of l){q.quaternion.copy(rest);q.updateMatrixWorld(true);if(!want[i])continue;const w=q.getWorldQuaternion(new T.Quaternion()).premultiply(new T.Quaternion().setFromAxisAngle(ax,want[i]/l.length));q.quaternion.copy(q.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(w));q.updateMatrixWorld(true)}});
+  return new T.Quaternion().setFromAxisAngle(ax,want[0])}
+// 채: 손을 따라간다. 모양만 있고 옷과 부딪히지 않는다
+export function makeTools(){const g=new T.Group(),mat=(c,m=.3,r=.4)=>new T.MeshStandardMaterial({color:c,metalness:m,roughness:r}),rod=(r0,r1,l,y,m)=>{const q=new T.Mesh(new T.CylinderGeometry(r1,r0,l,10),m);q.position.y=y+l/2;return q},club=new T.Group(),racket=new T.Group();
+  club.add(rod(.013,.012,.26,-.12,mat(0x222428,0,.9)),rod(.006,.005,.72,.14,mat(0xc9ccd2,.8,.25)));const head=new T.Mesh(new T.SphereGeometry(.05,20,14),mat(0x2a2d33,.5,.3));head.scale.set(1,.62,.85);head.position.set(.035,.87,0);club.add(head);
+  racket.add(rod(.016,.016,.2,-.06,mat(0x1d1f24,0,.9)),rod(.012,.012,.14,.14,mat(0xd8422f)));const hoop=new T.Mesh(new T.TorusGeometry(.125,.009,8,40),mat(0xd8422f));hoop.scale.y=1.28;hoop.position.y=.44;racket.add(hoop);const net=[];for(let i=-6;i<=6;i++){const u=i/7,w=Math.sqrt(1-u*u);net.push(u*.125,.44-.16*w,0,u*.125,.44+.16*w,0,-.125*w,.44+u*.16,0,.125*w,.44+u*.16,0)}racket.add(new T.LineSegments(new T.BufferGeometry().setAttribute("position",new T.Float32BufferAttribute(net,3)),new T.LineBasicMaterial({color:0xf2f2ea})));
+  g.add(club,racket);g.userData={club,racket};g.visible=false;return g}
+export function holdTool(g,A,lm,on){const t=on&&lm?.tool;g.visible=!!t;if(!t)return;for(const k of["club","racket"])g.userData[k].visible=k===t.kind;const p=n=>{const l=A.limbs[n];return l.bone.getWorldPosition(V()).addScaledVector(l.cur,l.len*A.scale*l.s+.05)},r=p(7);if(t.kind==="club")r.add(p(6)).multiplyScalar(.5);g.position.copy(r);const y=t.dir,x=V(0,0,1).cross(y);if(x.lengthSq()<1e-4)x.set(1,0,0);x.normalize();g.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,x.clone().cross(y)))}
+// 발바닥은 바닥에 붙이고, 채를 쥔 손은 오므린다
+const clean=n=>n.replace(/\W/g,"");
+export function footHand(A,lm){const B=A.body.skeleton,b=B.bones,H=A.hands_??=(()=>{const o={foot:[],fing:[]},inv=n=>{const i=b.findIndex(q=>clean(q.name)===n);return i<0?null:{b:b[i],m:B.boneInverses[i].clone().invert(),rest:b[i].quaternion.clone()}};
+    for(const s of["L","R"]){const f=inv("foot"+s);if(f)o.foot.push({...f,q:new T.Quaternion().setFromRotationMatrix(new T.Matrix4().extractRotation(f.m))});const at=n=>{const q=inv(n);return q&&V().setFromMatrixPosition(q.m)},a2=at("finger21"+s),a5=at("finger51"+s),tip=at("finger13"+s),mid=at("finger22"+s);if(!a2||!a5||!tip||!mid)continue;const ax=a5.clone().sub(a2).normalize(),d=mid.clone().sub(a2).normalize();if(ax.clone().cross(d).dot(tip.clone().sub(a2))<0)ax.negate();
+      for(let f=2;f<=5;f++)for(let j=1;j<=3;j++){const q=inv(`finger${f}${j}${s}`);if(!q)continue;const l=ax.clone().applyQuaternion(new T.Quaternion().setFromRotationMatrix(new T.Matrix4().extractRotation(q.m)).invert());o.fing.push({b:q.b,rest:q.rest,to:q.rest.clone().multiply(new T.Quaternion().setFromAxisAngle(l,[0,62,78,45][j]*R)),s})}
+      for(let j=2;j<=3;j++){const q=inv(`finger1${j}${s}`);if(q){const l=ax.clone().applyQuaternion(new T.Quaternion().setFromRotationMatrix(new T.Matrix4().extractRotation(q.m)).invert());o.fing.push({b:q.b,rest:q.rest,to:q.rest.clone().multiply(new T.Quaternion().setFromAxisAngle(l,28*R)),s})}}}return o})();
+  const k=lm?.tool?.kind,on=lm?.twist!==undefined;for(const f of H.fing)f.b.quaternion.copy(k==="club"||(k==="racket"&&f.s==="R")?f.to:f.rest);
+  H.foot.forEach(({b,rest,q},i)=>{if(!on){if(H.was)b.quaternion.copy(rest);return}const w=new T.Quaternion().setFromAxisAngle(V(0,1,0),(lm.toe?.[i]??0)).multiply(q);b.quaternion.copy(b.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(w));b.updateMatrixWorld(true)});H.was=on}
