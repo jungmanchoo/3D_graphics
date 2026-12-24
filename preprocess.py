@@ -152,6 +152,17 @@ def load(path):
     return np.asarray(im.convert("RGB")), alpha
 
 
+def unshadow(rgb, bg, m):
+    """옷 옆에 드리운 그림자를 뺀다. 그림자는 배경과 색이 같고(밝기만 어둡고) 옷보다 배경에 가까우며, 바깥에서부터 이어져 있다"""
+    a = rgb.astype(np.float32); lum = a.mean(2) / bg.mean(); near = np.abs(a - lum[..., None] * bg).max(2) < 9
+    core = ndimage.binary_erosion(m, iterations=12)
+    if not core.any(): return m
+    mid = np.median(lum[core]); light = lum > mid + .42 * (1 - mid)
+    if mid > .7: return m                                 # 밝은 옷은 그림자와 구별되지 않는다
+    out = ndimage.binary_propagation(~m, mask=~m | (near & light)); k = ndimage.binary_opening(~out, iterations=2)
+    return k if k.sum() > .7 * m.sum() else m
+
+
 def foreground(rgb, alpha):
     """(옷 마스크, 배경색, 방법). 단색 배경은 색 차이로, 아니면 GrabCut으로 나눈다."""
     if alpha is not None:
@@ -164,7 +175,7 @@ def foreground(rgb, alpha):
         edge = np.concatenate(flat)
         m = ndimage.binary_opening(diff > 28, iterations=2)
         if m.mean() > .08:
-            return m, bg, "plain"
+            return unshadow(rgb, bg, m), bg, "plain"
         t = max(5, np.percentile(edge, 90) + 3)          # 흰 배경의 흰 바지처럼 차이가 작은 경우
         return ndimage.binary_opening(ndimage.gaussian_filter(diff.astype(float), 1) > t, iterations=2), bg, "low"
     s = min(1, 700 / max(h, w)); sm = cv2.resize(rgb, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
