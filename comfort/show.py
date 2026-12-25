@@ -1,4 +1,4 @@
-"""이전 팀원의 등록 폴더(mesh.npz + 몸)를 화면이 읽는 GLB로 바꾼다. 이전 팀원의 파일은 읽기만 한다.
+"""준호의 등록 폴더(mesh.npz + 몸)를 화면이 읽는 GLB로 바꾼다. 준호의 파일은 읽기만 한다.
   python3 comfort/show.py artifacts/live/<reg_id>/pants/M body.obj out/j/junho_M.glb
 천의 점과 삼각형은 줄이지 않고 그대로 쓴다. 무늬와 색은 등록 폴더에 없어 한 가지 색으로 칠한다."""
 import sys,io; from pathlib import Path

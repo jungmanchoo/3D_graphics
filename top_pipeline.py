@@ -96,7 +96,7 @@ PX = 14
 def bake(views, spec, S):
     """옷본 좌표(cm) 그대로의 무늬 그림. 앞판·뒤판·소매 4장을 한 장에 모은다."""
     nw_ = pattern(spec, views[0])[1]["nw"]; H = int(np.ceil(max(spec["length"], spec["sleeve"]) * PX)) + 16; Wb = int(np.ceil(max(spec["chest"], spec["shoulder"]) * PX)) + 24; Ws = int(np.ceil(S.max() * PX)) + 24
-    atlas = np.zeros((H, 2 * Wb + 4 * Ws, 3), np.uint8); slot = {}; x0 = 0
+    atlas = np.zeros((H, 2 * Wb + 4 * Ws, 3), np.uint8); slot = {}; x0 = 0; xs = [0]
     for f, q in enumerate((views[0], views[-1])):
         sc = spec["length"] / q["h"]; L = [lines(q, 0), lines(q, 1)]; X = np.arange(q["w"])
         yy, xx = np.mgrid[:H, :Wb].astype(float); cx = (xx - Wb / 2) / PX / sc; cy = (yy - 8) / PX / sc; row = np.clip(cy, 0, q["h"] - 1); mx = np.zeros_like(cx)
@@ -106,14 +106,14 @@ def bake(views, spec, S):
         mx += q["mid"]; hi = np.interp(mx, X, ndimage.uniform_filter1d(q["hi"].astype(float), 7)) + 5; line = .28 * np.maximum(np.abs(cx * sc) - nw_, 0) / sc
         my = cy + np.maximum(hi - line, 0) * np.clip(1 - (cy - line) / (22 / sc), 0, 1); my = np.minimum(np.maximum(my, hi), q["h"] - 5)
         low = q["h"] - 1 - np.argmax(q["mask"][::-1], 0); my = np.minimum(my, np.interp(mx, X, np.where(q["mask"].any(0), low, 0)) - 4) if f in (0, 1) else my
-        atlas[:, x0:x0 + Wb] = cv2.remap(q["img"], mx.astype(np.float32), my.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); slot["body", f] = (x0 + Wb / 2, 8); x0 += Wb
+        atlas[:, x0:x0 + Wb] = cv2.remap(q["img"], mx.astype(np.float32), my.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); slot["body", f] = (x0 + Wb / 2, 8); x0 += Wb; xs.append(x0)
         for s, (O, I, _) in enumerate(L):
             y1 = np.flatnonzero(O > .8 * O.max()).max() - 3; ya = np.flatnonzero(O * sc >= .97 * min(spec["shoulder"] / 2, O.max() * sc)).min(); yy, xx = np.mgrid[:H, :Ws].astype(float); g0 = np.flatnonzero(~np.isnan(I)); snug = len(g0) and ya > g0[0]
             if snug: ya = np.flatnonzero(O >= .72 * O.max()).min()   # 늘려 입는 옷은 사진 속 어깨가 옷본보다 좁다. 어깨 끝을 사진에서 찾고 소매 폭도 옷본에 맞춰 늘린다
             my = np.clip(ya + (yy - 8) / PX / spec["sleeve"] * (y1 - ya), 0, y1); Y = np.arange(q["h"]); o = np.interp(my, Y, O) - 5; lim = np.maximum(o - np.interp(my, Y, I) - 4, 8)
             d = o - fold(np.maximum(xx - 8, 0) / PX / sc * (np.minimum(1, lim * sc / np.interp((yy - 8) / PX, np.linspace(0, spec["sleeve"], len(S)), S)) if snug else 1), lim); mx = q["mid"] + (-d if s == 0 else d)
-            atlas[:, x0:x0 + Ws] = cv2.remap(q["img"], mx.astype(np.float32), my.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); slot["sleeve", f, s] = (x0 + 8, 8); x0 += Ws
-    return atlas, slot
+            atlas[:, x0:x0 + Ws] = cv2.remap(q["img"], mx.astype(np.float32), my.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); slot["sleeve", f, s] = (x0 + 8, 8); x0 += Ws; xs.append(x0)
+    return unshade(atlas, xs), slot
 
 
 def relief(path, width_cm):
@@ -127,6 +127,25 @@ def relief(path, width_cm):
 
 
 # ---------- 봉제 ----------
+def plain(atlas):
+    """무늬 없는 옷인가. 색이 여러 가지이거나 줄무늬처럼 밝기가 자주 바뀌면 아니다"""
+    H, W = atlas.shape[:2]; q = cv2.resize(atlas, (W // 16, H // 16), interpolation=cv2.INTER_AREA)[int(.12 * H / 16):int(.88 * H / 16)]; q = cv2.cvtColor(q.astype(np.float32) / 255, cv2.COLOR_RGB2LAB); c = q[..., 1:].reshape(-1, 2)
+    return np.percentile(np.linalg.norm(c - np.median(c, 0), axis=1), 90) < 8 and np.mean(np.abs(np.diff(q[..., 0], axis=0)) > 12) < .06 and np.mean(np.abs(np.diff(q[..., 0], axis=1)) > 12) < .06
+
+
+def unshade(atlas, xs):
+    """상품 사진에 찍힌 그림자를 지운다. 그림자는 넓고 흐릿하고 로고·단추·봉제선은 좁고 또렷하므로, 크게 흐린 밝기로 나누면 그림자만 빠진다. xs: 앞판·소매·뒤판 조각의 경계"""
+    if not plain(atlas): return atlas
+    f = np.log(atlas.astype(np.float32) + 6); H, W = atlas.shape[:2]; ref = np.median(f[int(.1 * H):int(.9 * H)], axis=(0, 1)); out = f.copy(); y = np.arange(H) / H
+    for i, (a, b) in enumerate(zip(xs, xs[1:])):
+        L = f[:, a:b].mean(2)
+        def low(s, w): g = lambda z: cv2.GaussianBlur(z, (0, 0), s, borderType=cv2.BORDER_REFLECT_101); return g(L * w) / np.maximum(g(w), 1e-3)
+        one = np.ones_like(L); w = 1 - cv2.dilate((np.abs(L - low(W * .022, one)) > .6).astype(np.float32), np.ones((7, 7)))      # 밝은 글자 로고는 그림자로 세지 않는다
+        fine, wide = low(W * .0045, w), low(W * .022, w); top = np.clip((.38 - y) / .05, 0, 1)[:, None] if i in (0, 3) else np.zeros((H, 1)); l = fine * (1 - top) + wide * top      # 가슴 위쪽은 옷깃과 로고가 있어 넓은 그림자만 지운다
+        r = f[:, a:b] - l[..., None]; out[:, a:b] = ref + r - np.median(r, axis=(0, 1))
+    return np.clip(np.exp(out) - 6, 0, 255).astype(np.uint8)
+
+
 def assemble(spec, views):
     q = views[0]; sc = spec["length"] / q["h"]; P, info = pattern(spec, q); hole = np.linalg.norm(np.diff(P[0][: RA + 1, -1], axis=0), axis=1).sum()
     s_, W, cuff = sleeve(spec, hole, q, sc); atlas, slot = bake(views, spec, W); AH, AW = atlas.shape[:2]

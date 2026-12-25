@@ -1,6 +1,6 @@
-"""이전 팀원의 등록 폴더를 읽어 동작별 압력을 재고 comfort.json 을 쓴다. 이전 팀원의 파일은 읽기만 하고, comfort.json 말고는 아무것도 쓰지 않는다.
+"""준호의 등록 폴더를 읽어 동작별 압력을 재고 comfort.json 을 쓴다. 준호의 파일은 읽기만 하고, comfort.json 말고는 아무것도 쓰지 않는다.
 comfort.json 에는 입력 파일의 해시와 계산 코드 버전을 적는다. 둘 중 하나라도 바뀌면 다시 계산한다.
-  python3 comfort/comfort.py artifacts/live/<reg_id> [--root 이전 팀원 레포]     없거나 낡은 사이즈만 계산
+  python3 comfort/comfort.py artifacts/live/<reg_id> [--root 준호 레포]     없거나 낡은 사이즈만 계산
   python3 comfort/comfort.py --watch artifacts/live                         새 등록이 끝나면 저절로 계산
 가정: 천 2500 N/m, 허리 밴드 800 N/m, 마찰 0.25. 실제 원단을 재면 바꾼다.
 """

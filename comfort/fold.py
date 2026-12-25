@@ -7,7 +7,7 @@ _so=Path(tempfile.gettempdir())/f'gwn_{os.getpid()}.so'; subprocess.run(['cc','-
 def wind(p,v,t):
     p=np.ascontiguousarray(p,float);v=np.ascontiguousarray(v,float);t=np.ascontiguousarray(t,np.int32);o=np.zeros(len(p));q=lambda a:a.ctypes.data_as(CT.c_void_p);W.gwn(len(p),q(p),len(t),q(t),q(v),q(o));return o
 class Fold:
-    """겹친 살을 바깥으로 편 충돌용 몸 (이전 팀원 D-30 의 방식을 우리 몸에 맞게 다시 쓴 것)"""
+    """겹친 살을 바깥으로 편 충돌용 몸 (준호 D-30 의 방식을 우리 몸에 맞게 다시 쓴 것)"""
     def __init__(s,V,T,ok):
         s.T=T; s.ids=np.flatnonzero(ok); e=np.vstack([T[:,[0,1]],T[:,[1,2]],T[:,[2,0]]]); s.e=np.unique(np.sort(e,1),axis=0); n=len(V)
         A=coo_matrix((np.ones(2*len(s.e)),(np.r_[s.e[:,0],s.e[:,1]],np.r_[s.e[:,1],s.e[:,0]])),(n,n)).tocsr(); s.A=A; s.Lp=(diags(np.asarray(A.sum(1)).ravel())-A).tocsr()

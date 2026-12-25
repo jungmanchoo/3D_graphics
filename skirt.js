@@ -25,18 +25,26 @@ export function makeSkirt(body,limbs){const hipY=limbs[0].home.y,P=body.geometry
   return{n,rest,tri:Uint32Array.from(tri),uvOf,waist:Array.from({length:G*2},(_,i)=>i),top,mesh,gsm:130,f:LACE}}
 // 테니스 스커트: 치수(cm)대로 만들고, 사진을 앞뒤에 입힌다. 주름은 밑단으로 갈수록 깊어지는 접힘으로 재단해 움직일 때 벌어진다
 export const TENNIS={M:{length:39,waist:69,hip:96,hem:110},S:{length:38,waist:65,hip:92,hem:106},XS:{length:37,waist:61,hip:88,hem:102}};
-export function makePleats(body,limbs,d){const hipY=limbs[0].home.y,P=body.geometry.attributes.position,I=body.geometry.attributes.skinIndex,W=body.geometry.attributes.skinWeight,top=hipY+.125,L=d.length/100,N=26,G=N*6,R=26,arm=body.skeleton.bones.map(b=>/arm|wrist|finger|hand|metacarpal/.test(b.name)),pt=[];
+// 리리앤코 에니빈드 뒷트임 벨트 롱 스커트 블랙 6사이즈: 길이 84, 허리 97, 엉덩이 126, 밑단 134 는 치수표(단면×2). 뒤트임과 벨트는 만들지 않았고 천 무게와 굽힘은 추정
+export const ALINE={length:84,waist:97,hip:126,hem:134,plain:true,bend:.2};
+// 리리앤코 시스블린 A라인 롱 스커트 4사이즈: 길이 90, 허리 88(뒤 고무줄이라 몸에 맞게 늘어남), 밑단 270 은 치수표. 엉덩이와 천 무게는 표에 없어 추정한 값
+export const SKY={length:90,waist:88,hip:138,hem:270,plain:true,color:0xb0c3e0,gsm:180,bend:.15,slant:true};
+// 공구우먼 레므아 플레어 뒷밴딩 롱 스커트 3사이즈: 길이 85, 허리 86~110(뒤 고무줄), 엉덩이 132, 밑단 206 은 치수표. 천 무게와 굽힘은 추정
+export const BROWN={length:85,waist:86,hip:132,hem:206,plain:true,color:0x33261f,gsm:300,bend:.2,slant:true};
+export function makePleats(body,limbs,d){const hipY=limbs[0].home.y,P=body.geometry.attributes.position,I=body.geometry.attributes.skinIndex,W=body.geometry.attributes.skinWeight,top=hipY+.125,L=d.length/100*(d.slant?.955:1),N=26,G=N*6,R=26,arm=body.skeleton.bones.map(b=>/arm|wrist|finger|hand|metacarpal/.test(b.name)),pt=[];
   for(let i=0;i<P.count;i++){let w=0;for(let k=0;k<4;k++)if(arm[I.getComponent(i,k)])w+=W.getComponent(i,k);if(w<.3)pt.push([P.getX(i),P.getY(i),P.getZ(i)])}
   let z0=9,z1=-9;for(const p of pt)if(Math.abs(p[1]-top)<.012){z0=Math.min(z0,p[2]);z1=Math.max(z1,p[2])}const cz=(z0+z1)/2,ang=i=>(i/G*360-90)*Math.PI/180;
   const ring=y=>{const h=hull(pt.filter(p=>Math.abs(p[1]-y)<.012).map(p=>[p[0],p[2]-cz])),r=new Float32Array(G);for(let i=0;i<G;i++){const a=ang(i),dx=Math.sin(a),dz=Math.cos(a);let b=.05;for(let q=0;q<h.length;q++){const A=h[q],B=h[(q+1)%h.length],ex=B[0]-A[0],ez=B[1]-A[1],D=dx*ez-dz*ex;if(Math.abs(D)<1e-9)continue;const t=(A[0]*ez-A[1]*ex)/D,u=(A[0]*dz-A[1]*dx)/D;if(t>0&&u>=-1e-6&&u<=1+1e-6)b=Math.max(b,t)}r[i]=b}return r};
   const len=r=>{let s=0;for(let i=0;i<G;i++){const a=ang(i),b=ang(i+1),p=r[i],q=r[(i+1)%G];s+=Math.hypot(Math.sin(a)*p-Math.sin(b)*q,Math.cos(a)*p-Math.cos(b)*q)}return s},n=G*(R+1),rest=new Float32Array(n*3),yoke=.24;let prev=null;
   for(let j=0;j<=R;j++){const t=j/R,y=top-L*t,b=ring(Math.max(y,hipY-.05)),want=(t<.45?d.waist+(d.hip-d.waist)*t/.45:d.hip+(d.hem-d.hip)*(t-.45)/.55)/100,r=b.map(v=>v+.006),add=Math.max(0,(want-len(r))/(2*Math.PI));for(let i=0;i<G;i++){r[i]+=add;if(prev)r[i]=Math.max(r[i],prev[i])}prev=r;const deep=t<yoke?0:.009*Math.pow((t-yoke)/(1-yoke),.7);
-    for(let i=0;i<G;i++){const f=(i%6)/6,a=ang(i),q=r[i]+deep*(f<.84?f/.84:(1-f)/.16)-deep*.3,k=3*(j*G+i);rest[k]=Math.sin(a)*q;rest[k+1]=y;rest[k+2]=cz+Math.cos(a)*q}}
+    for(let i=0;i<G;i++){const f=(i%6)/6,a=ang(i),q=d.plain?r[i]+(t<.35?0:.013*(t-.35)/.65*Math.cos(a*7)):r[i]+deep*(f<.84?f/.84:(1-f)/.16)-deep*.3,k=3*(j*G+i);rest[k]=Math.sin(a)*q;rest[k+1]=y;rest[k+2]=cz+Math.cos(a)*q}}
   const tri=[],uv=[],uvOf=[],vt=[];for(let j=0;j<R;j++)for(let i=0;i<G;i++){const a=j*G+i,b=j*G+(i+1)%G,c=a+G,e=(j+1)*G+(i+1)%G;if((i+j)&1)tri.push(a,c,b,b,c,e);else tri.push(a,c,e,a,e,b)}
   for(let j=0;j<=R;j++)for(let i=0;i<=G;i++){uvOf.push(j*G+i%G);uv.push(i/G,1-j/R)}for(let j=0;j<R;j++)for(let i=0;i<G;i++){const a=j*(G+1)+i,b=a+1,c=a+G+1,e=c+1;if((i+j)&1)vt.push(a,c,b,b,c,e);else vt.push(a,c,e,a,e,b)}
   const g=new T.BufferGeometry();for(const k of["position","normal"])g.setAttribute(k,new T.BufferAttribute(new Float32Array(uvOf.length*3),3));g.setAttribute("uv",new T.BufferAttribute(Float32Array.from(uv),2));g.setIndex(vt);
-  const map=new T.TextureLoader().load("./out/dress/tennis.jpg");map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;const mesh=new T.Group();mesh.geometry=g;const m=new T.Mesh(g,new T.MeshStandardMaterial({map,roughness:.82,side:T.DoubleSide}));m.frustumCulled=false;mesh.add(m);
-  return{n,rest,tri:Uint32Array.from(tri),uvOf,waist:Array.from({length:G*3},(_,i)=>i),top,mesh,gsm:190,f:{kind:"suit",stretch:5,bend:.5},shorts:hipY-.115}}
+  const map=d.plain?null:new T.TextureLoader().load("./out/dress/tennis.jpg");if(map){map.colorSpace=T.SRGBColorSpace;map.anisotropy=8}const mesh=new T.Group();mesh.geometry=g;const m=new T.Mesh(g,new T.MeshStandardMaterial({map,color:d.color??(d.plain?0x1d1d20:0xffffff),roughness:.86,side:T.DoubleSide}));m.frustumCulled=false;mesh.add(m);
+  return{n,rest,tri:Uint32Array.from(tri),uvOf,waist:Array.from({length:G*3},(_,i)=>i),top,mesh,gsm:d.gsm??(d.plain?320:190),f:{kind:"suit",stretch:5,bend:d.bend??(d.plain?.7:.5)},shorts:d.plain?undefined:hipY-.115,...tether(n,G,R,L,d.plain?LEASH:LEASH_SHORT)}}
+// 치마가 다리를 놓치지 않게 한다: 천의 점마다 두 다리를 섞어 따라간 자리에서 정해진 거리까지만 벗어난다. 허리에서 멀수록 길게 풀어 준다
+function tether(n,G,R,L,[near,far]){const free=Array.from({length:n-G*3},(_,i)=>i+G*3);return{guide:Array.from({length:n},(_,i)=>i),loose:free,leash:Float32Array.from({length:n},(_,i)=>i<G*3?0:near+far*L*Math.floor(i/G)/R)}}
 // 원피스(시험용): 몸판·치마가 이어진 통 한 장에 어깨끈 두 줄을 단다. 몸판은 몸통 둘레보다 조금 크게, 허리 아래는 부채꼴로 퍼진다
 export const SATIN={kind:"lace",stretch:5,bend:.16};
 function hull(p){p.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const c=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]),h=q=>{const s=[];for(const v of q){while(s.length>1&&c(s.at(-2),s.at(-1),v)<=0)s.pop();s.push(v)}s.pop();return s};return[...h(p),...h(p.slice().reverse())]}
@@ -64,6 +72,7 @@ export function makeDress(body,limbs){const P=body.geometry.attributes.position,
   return{n,rest:Float32Array.from(rest),tri:Uint32Array.from(tri),uvOf,waist:held,top:9,mesh,gsm:105,f:SATIN,dress:true,/* 몸판은 몸을 따라 돌고(2cm 안에서만 논다), 엉덩이 아래로는 완전히 자유롭다 */guide:Array.from({length:n},(_,i)=>i).filter(i=>i>=nT||i<(RB+8)*G),leash:Float32Array.from({length:n},(_,i)=>{const j=i<nT?Math.floor(i/G):0;return j<=RB?.018:j<RB+8?.018+.012*(j-RB):0}),rib:Uint8Array.from({length:n},(_,i)=>i<2*G||i>=nT?1:0),under:c1,edge:(x,z)=>edge(((Math.atan2(x,z-w.cz)/(2*Math.PI)+1)*G)%G),low:kneeY+.09,thick:.007,drag:1.2,damp:.8}}
 // 치수로 만든 원피스: comfort/dress.py 가 재단하고 입혀 둔 모양을 그대로 쓴다. 재단 길이(cut)는 치수표의 값이라 화면에서도 같은 크기로 당긴다
 export const PONTE={kind:"suit",stretch:9,bend:.7};
+export const LEASH=[.03,.12],LEASH_SHORT=[.025,.2]; // 허리와 밑단에서 벗어날 수 있는 거리. 짧은 주름치마는 더 펄럭이게 둔다
 const REACH=.25; // 치마가 다리를 따라간 자리에서 벗어날 수 있는 거리: 엉덩이에서 멀수록 길다(허리에서 40cm 아래면 14cm)
 export function makeTank(body,limbs,d){const n=d.x.length/3,rest=Float32Array.from(d.x,v=>v/1e4),tri=Uint32Array.from(d.tri),g=new T.BufferGeometry(),base=new Float32Array(3*n),c0=new T.Color(d.color),c1=c0.clone().multiplyScalar(.62),seam=new Set(d.seam);for(let i=0;i<n;i++)(seam.has(i)?c1:c0).toArray(base,3*i);
   for(const k of["position","normal"])g.setAttribute(k,new T.BufferAttribute(new Float32Array(3*n),3));g.setAttribute("color",new T.BufferAttribute(base.slice(),3));g.setIndex(d.tri);const mesh=new T.Group();mesh.geometry=g;// shine: 새틴. 빛이 주름을 따라 넓고 은은하게 번진다. 윤기의 세기는 사진을 보고 정한 추정이다
