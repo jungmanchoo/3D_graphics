@@ -49,6 +49,15 @@ export function twistBody(A,lm){const b=A.spine??=[["spine04","spine03","spine02
   const want=[lm?.twist??0,lm?.look??0];if(!A.bent&&!lm?.tool&&!want[0]&&!want[1]&&lm?.twist===undefined)return null;A.bent=lm?.twist!==undefined;const ax=V(0,1,0).applyQuaternion(A.root.quaternion);
   b.forEach((l,i)=>{for(const{q,rest}of l){q.quaternion.copy(rest);q.updateMatrixWorld(true);if(!want[i])continue;const w=q.getWorldQuaternion(new T.Quaternion()).premultiply(new T.Quaternion().setFromAxisAngle(ax,want[i]/l.length));q.quaternion.copy(q.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(w));q.updateMatrixWorld(true)}});
   return new T.Quaternion().setFromAxisAngle(ax,want[0])}
+// 웹캠: 골반에서 가슴까지의 회전 S를 허리 뼈에 나눠 준다. 카메라는 허리를 읽지 못하므로 어깨선과 골반선의 차이로 얻은 값이다
+export function curlSpine(A,S){const b=A.curl??=["spine05","spine04","spine03","spine02","spine01"].map(n=>A.body.skeleton.bones.find(q=>q.name.replace(/\W/g,"")===n)).filter(Boolean).map(q=>({q,rest:q.quaternion.clone()}));
+  if(!S){if(A.curled){for(const{q,rest}of b)q.quaternion.copy(rest);b[0]?.q.updateMatrixWorld(true);A.curled=false}return null}
+  A.curled=true;const part=new T.Quaternion().slerp(S,1/b.length);for(const{q,rest}of b)q.quaternion.copy(rest);b[0].q.updateMatrixWorld(true);
+  for(const{q}of b){const w=q.getWorldQuaternion(new T.Quaternion()).premultiply(part);q.quaternion.copy(q.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(w));q.updateMatrixWorld(true)}return S.clone()}
+// 웹캠: 뒤꿈치와 발끝으로 발의 방향을 정한다. 바닥에 닿은 발은 평평하게 두고 발끝이 향한 쪽으로만 돌린다
+export function camFeet(A,lm,ok,dt){const F=A.hands_?.foot;if(!F?.length)return;if(!lm){if(A.feetOn){for(const f of F){f.b.quaternion.copy(f.rest);f.cq=null}A.feetOn=false}return}A.feetOn=true;const Q=A.root.quaternion,P=i=>V(lm[i].x,-lm[i].y,-lm[i].z),low=Math.min(P(27).y,P(28).y),fw=V(0,0,1).applyQuaternion(Q).setY(0).normalize();
+  F.forEach((f,i)=>{const seen=ok(27+i)&&ok(29+i)&&ok(31+i);let w;if(seen){const d=P(31+i).sub(P(29+i)),up=T.MathUtils.smoothstep(P(27+i).y-low,.05,.16),flat=V(d.x,0,d.z);let yaw=flat.lengthSq()>1e-5?Math.atan2(fw.clone().cross(flat).y,fw.dot(flat)):0;yaw=T.MathUtils.clamp(yaw,-.9,.9)*.7;const pitch=T.MathUtils.clamp(Math.asin(T.MathUtils.clamp(d.y/(d.length()||1),-1,1))+.12,-.9,.45)*up,face=fw.clone().applyAxisAngle(V(0,1,0),yaw),side=V(0,1,0).cross(face).normalize(),z=face.clone().applyAxisAngle(side,-pitch),y=z.clone().cross(side).normalize();w=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(side,y,z)).multiply(f.q)}
+    const pq=f.b.parent.getWorldQuaternion(new T.Quaternion()).invert();let l=seen?pq.multiply(w):f.rest.clone();const a=f.rest.angleTo(l);if(a>1)l=f.rest.clone().slerp(l,1/a);f.cq=f.cq?f.cq.slerp(l,1-Math.exp(-dt*12)):l;f.b.quaternion.copy(f.cq);f.b.updateMatrixWorld(true)})}
 // 채: 손을 따라간다. 모양만 있고 옷과 부딪히지 않는다
 export function makeTools(){const g=new T.Group(),mat=(c,m=.3,r=.4)=>new T.MeshStandardMaterial({color:c,metalness:m,roughness:r}),rod=(r0,r1,l,y,m)=>{const q=new T.Mesh(new T.CylinderGeometry(r1,r0,l,10),m);q.position.y=y+l/2;return q},club=new T.Group(),racket=new T.Group();
   club.add(rod(.013,.012,.26,-.12,mat(0x222428,0,.9)),rod(.006,.005,.72,.14,mat(0xc9ccd2,.8,.25)));const head=new T.Mesh(new T.SphereGeometry(.05,20,14),mat(0x2a2d33,.5,.3));head.scale.set(1,.62,.85);head.position.set(.035,.87,0);club.add(head);
@@ -67,13 +76,25 @@ export function footHand(A,lm){const B=A.body.skeleton,b=B.bones,H=A.hands_??=((
 // 웹캠에서 읽은 손(점 21개)으로 손목을 돌리고 손가락을 굽힌다. m: 왼손, 오른손의 실제 크기 좌표(없으면 null). 못 읽으면 편한 손으로 천천히 돌아간다
 const HP={1:[1,2,3,4],2:[5,6,7,8],3:[9,10,11,12],4:[13,14,15,16],5:[17,18,19,20]};
 const palm=(w,i,k)=>{const y=i.clone().add(k).multiplyScalar(.5).sub(w).normalize(),x=i.clone().sub(k);x.addScaledVector(y,-x.dot(y)).normalize();return new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,x.clone().cross(y)))};
-export function camHands(A,m,dt){const H=A.hands_;if(!H)return;const B=A.body.skeleton,W=H.wr??=["L","R"].map(s=>{const g=n=>B.bones.findIndex(q=>clean(q.name)===n),i=g("wrist"+s),P=n=>{const k=g(n);return k<0?null:V().setFromMatrixPosition(B.boneInverses[k].clone().invert())};if(i<0||!P("finger21"+s)||!P("finger51"+s))return null;
-    const bind=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().extractRotation(B.boneInverses[i].clone().invert())),w=P("wrist"+s),bend={};for(let f=1;f<=5;f++){const c=[f>1?w:P("finger11"+s),P(`finger${f}${f>1?1:2}${s}`),P(`finger${f}${f>1?2:3}${s}`),f>1?P(`finger${f}3${s}`):null];const a=(p,q,r)=>p&&q&&r?q.clone().sub(p).angleTo(r.clone().sub(q)):0;bend[f]=f>1?[0,a(c[0],c[1],c[2]),a(c[1],c[2],c[3]),a(c[1],c[2],c[3])]:[0,0,a(c[0],c[1],c[2]),0]}
-    return{s,b:B.bones[i],rest:B.bones[i].quaternion.clone(),off:palm(w,P("finger21"+s),P("finger51"+s)).invert().multiply(bind),bend,k:0,q:null,c:{},n:0,odd:0,m:null}});
-  W.forEach((h,n)=>{if(!h)return;const p=m?.[n];h.k+=((p?1:0)-h.k)*(1-Math.exp(-dt*(p?9:4)));if(h.k<.01){if(h.n){h.b.quaternion.copy(h.rest);h.n=0;h.q=null;h.m=null}return}h.n=1;
-    if(p){const v=p.map(q=>V(q.x,-q.y,-q.z));if(p!==h.m){h.m=p;const q=palm(v[0],v[5],v[17]).multiply(h.off);
-        // 손등과 손바닥을 거꾸로 읽는 순간이 있다. 갑자기 90도 넘게 돌면 세 번 이어질 때만 믿는다
-        if(!h.to||h.to.angleTo(q)<1.57||++h.odd>2){h.to=q;h.odd=0}
+// 손목은 아래팔을 기준으로 돌린다. 손 사진과 아바타의 팔은 때가 달라서, 손의 방향을 그대로 쓰면 팔이 빨리 움직일 때 손만 뒤처져 꺾인다.
+// 손바닥이 뒤집히는 회전은 사람처럼 아래팔 전체가 나눠 돌고, 손목은 사람이 굽힐 수 있는 만큼만 굽힌다
+const FLEX=65*R,SIDE=25*R,ROLL=150*R;
+export function camHands(A,m,dt,arm){const H=A.hands_;if(!H)return;const B=A.body.skeleton,W=H.wr??=["L","R"].map((s,n)=>{const g=n=>B.bones.findIndex(q=>clean(q.name)===n),i=g("wrist"+s),P=n=>{const k=g(n);return k<0?null:V().setFromMatrixPosition(B.boneInverses[k].clone().invert())};if(i<0||!P("finger21"+s)||!P("finger51"+s))return null;
+    const w=P("wrist"+s),bend={};for(let f=1;f<=5;f++){const c=[f>1?w:P("finger11"+s),P(`finger${f}${f>1?1:2}${s}`),P(`finger${f}${f>1?2:3}${s}`),f>1?P(`finger${f}3${s}`):null];const a=(p,q,r)=>p&&q&&r?q.clone().sub(p).angleTo(r.clone().sub(q)):0;bend[f]=f>1?[0,a(c[0],c[1],c[2]),a(c[1],c[2],c[3]),a(c[1],c[2],c[3])]:[0,0,a(c[0],c[1],c[2]),0]}
+    const l=A.limbs[6+n],low=B.bones[g("lowerarm02"+s)]??null,bq=k=>new T.Quaternion().setFromRotationMatrix(new T.Matrix4().extractRotation(B.boneInverses[k].clone().invert())),pq=bq(B.bones.indexOf(B.bones[i].parent));
+    return{s,b:B.bones[i],rest:B.bones[i].quaternion.clone(),low,lowRest:low?.quaternion.clone(),ax:l.rest.clone().normalize(),lowQ:low?bq(g("lowerarm02"+s)):null,pq,palm0:palm(w,P("finger21"+s),P("finger51"+s)),bend,k:0,q:null,roll:0,c:{},n:0,odd:0,m:null}});
+  W.forEach((h,n)=>{if(!h)return;const p=m?.[n];h.k+=((p?1:0)-h.k)*(1-Math.exp(-dt*(p?9:4)));if(h.k<.01){if(h.n){h.b.quaternion.copy(h.rest);h.low?.quaternion.copy(h.lowRest);h.n=0;h.q=null;h.m=null;h.to=null}return}h.n=1;
+    if(p){const v=p.map(q=>V(q.x,-q.y,-q.z));if(p!==h.m){h.m=p;const f=arm?.[n];if(f){
+        // 처음 자세(팔을 내린 몸)에서 본 손의 회전: 아래팔이 지금 방향으로 간 회전을 빼고 남은 것
+        const d=f.clone().invert().multiply(palm(v[0],v[5],v[17])).multiply(h.palm0.clone().invert());if(d.w<0)d.set(-d.x,-d.y,-d.z,-d.w);
+        const a=h.ax,t=d.x*a.x+d.y*a.y+d.z*a.z,tw=new T.Quaternion(a.x*t,a.y*t,a.z*t,d.w);if(tw.lengthSq()<1e-6)tw.identity();tw.normalize();const roll=2*Math.atan2(t,d.w),sw=d.clone().multiply(tw.clone().invert());if(sw.w<0)sw.set(-sw.x,-sw.y,-sw.z,-sw.w);
+        // 굽힘은 손바닥 폭을 축으로, 옆으로 꺾임은 손바닥에 수직인 축으로 나눠 각각 막는다
+        const S=2*Math.acos(Math.min(1,sw.w)),r=Math.sin(S/2)>1e-4?V(sw.x,sw.y,sw.z).multiplyScalar(S/Math.sin(S/2)):V(),xw=V(1,0,0).applyQuaternion(h.palm0).applyQuaternion(tw).addScaledVector(a,0);xw.addScaledVector(a,-xw.dot(a)).normalize();const zw=a.clone().cross(xw),fl=r.dot(xw),sd=r.dot(zw),e=Math.hypot(fl/FLEX,sd/SIDE);
+        // 사람 손목으로 될 수 없는 모양이면 잘못 읽은 것이다. 세 번 이어질 때만 막은 값으로 따라간다
+        const wrong=e>1.6;if(!wrong||++h.odd>2){if(!wrong)h.odd=0;const q=1/Math.max(1,e);h.to={fl:fl*q,sd:sd*q,roll:T.MathUtils.clamp(roll,-ROLL,ROLL)};h.xw=V(1,0,0).applyQuaternion(h.palm0);h.xw.addScaledVector(a,-h.xw.dot(a)).normalize()}}
         for(let f=1;f<=5;f++){const I=HP[f],a=(x,y,z)=>v[y].clone().sub(v[x]).angleTo(v[z].clone().sub(v[y])),g=f>1?[0,a(0,I[0],I[1]),a(I[0],I[1],I[2]),a(I[1],I[2],I[3])]:[0,0,a(1,2,3),a(2,3,4)];h.t??={};h.t[f]=g.map((x,j)=>T.MathUtils.clamp(x-h.bend[f][j],-.15,1.75))}}
-      const e=1-Math.exp(-dt*14);const l=h.b.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(h.to),far=h.rest.angleTo(l);if(far>1.75)l.copy(h.rest).slerp(l.clone(),1.75/far);h.q=h.q?h.q.slerp(l,e):l;for(let f=1;f<=5;f++)h.c[f]=h.t[f].map((x,j)=>{const o=h.c[f]?.[j]??0;return o+(x-o)*e})}
-    if(!h.q)return;h.b.quaternion.copy(h.rest).slerp(h.q,h.k);h.b.updateMatrixWorld(true);for(const f of H.fing)if(f.s===h.s&&h.c[f.f])f.b.quaternion.copy(f.rest).multiply(new T.Quaternion().setFromAxisAngle(f.l,h.c[f.f][f.j]*h.k))})}
+      const e=1-Math.exp(-dt*9);if(h.to){h.q??={fl:0,sd:0,roll:0};for(const c of["fl","sd","roll"])h.q[c]+=(h.to[c]-h.q[c])*e}for(let f=1;f<=5;f++)h.c[f]=h.t[f].map((x,j)=>{const o=h.c[f]?.[j]??0;return o+(x-o)*e})}
+    if(h.q){const a=h.ax,q=(x,y)=>new T.Quaternion().setFromAxisAngle(x,y),part=h.low?.5:0,r1=q(a,h.q.roll*h.k*part),r2=q(a,h.q.roll*h.k*(1-part)),z=a.clone().cross(h.xw),b=h.xw.clone().multiplyScalar(h.q.fl*h.k).addScaledVector(z,h.q.sd*h.k),L=b.length(),bendQ=L>1e-5?q(b.multiplyScalar(1/L),L):new T.Quaternion();
+      // 처음 자세의 축으로 만든 회전을 뼈의 축으로 옮긴다
+      const put=(bone,rest,own,w)=>bone.quaternion.copy(rest).multiply(own.clone().invert().multiply(w).multiply(own));if(h.low){put(h.low,h.lowRest,h.lowQ,r1)}const own=h.own??=h.pq.clone().multiply(h.rest);put(h.b,h.rest,own,r2.multiply(bendQ));(h.low??h.b).updateMatrixWorld(true)}
+    for(const f of H.fing)if(f.s===h.s&&h.c[f.f])f.b.quaternion.copy(f.rest).multiply(new T.Quaternion().setFromAxisAngle(f.l,h.c[f.f][f.j]*h.k))})}
