@@ -83,7 +83,7 @@ def asset_key(data, size, body):
     """3D 결과를 바꾸는 입력만 모은 지문. 이름·설명·가격이 바뀌어도 그대로다."""
     k = [data["photo_sha"], json.dumps(data["sizes"][size], sort_keys=True), data["fabric"], data["stretch"], body["sha"], file_sha(ROOT / "pants_pipeline.py")]
     if data.get("kind") == "top":
-        k += [file_sha(ROOT / "top_pipeline.py"), data.get("closeup_sha"), data.get("closeup_cm"), folder_sha(under(body))]
+        k += [file_sha(ROOT / "top_pipeline.py"), data.get("closeup_sha"), data.get("closeup_cm"), data.get("lace"), folder_sha(under(body))]
     return sha(*k)
 
 
@@ -109,7 +109,7 @@ def make_top(store, data, size, body, key):
     import top_pipeline
     with tempfile.TemporaryDirectory(dir=store) as t:
         close = data.get("closeup"); g = Path(t) / "g.glb"
-        r = top_pipeline.process(Path(store) / data["photo"], data["sizes"][size], dressed(store, body), g, data["stretch"] or 0, Path(store) / close if close else None, data.get("closeup_cm") or 8)
+        r = top_pipeline.process(Path(store) / data["photo"], data["sizes"][size], dressed(store, body), g, data["stretch"] or 0, Path(store) / close if close else None, data.get("closeup_cm") or 8, bool(data.get("lace")))
         if r["max_size_error_cm"] > .5: raise ValueError(f"치수 오차 {r['max_size_error_cm']}cm (0.5cm 넘음)")
         a, b = r["fit"]["chest"]; bad = [n for n in r["notes"] if n.startswith("안 맞음")]
         meta = dict(fit=dict(chest=dict(garment=a, body=b, ease=round(a - b, 1))), fabric=data["fabric"], size_error_cm=r["max_size_error_cm"], reason="; ".join(bad), notes=[n for n in r["notes"] if n not in bad])

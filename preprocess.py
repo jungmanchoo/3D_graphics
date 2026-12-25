@@ -282,5 +282,5 @@ def prepare(folder, out):
     fabric, n2 = read_fabric(info); cloth, n3 = read_cloth(info, fabric); n2 = n2 + n3; out = Path(out); out.mkdir(parents=True, exist_ok=True)
     image = out / f"{folder.name}.png"; notes += n2 + prepare_photo(files, image, top)
     st = info.get("max_stretch_pct")
-    return dict(id=folder.name, name=info.get("name") or folder.name, gender=g, sizes=sizes, fabric=fabric, cloth=cloth, stretch=st, kind="top" if top else "pants", closeup=str(close.resolve()) if close else None, closeup_cm=float(info.get("fabric_cm", 8)),
+    return dict(id=folder.name, name=info.get("name") or folder.name, gender=g, sizes=sizes, fabric=fabric, cloth=cloth, stretch=st, kind="top" if top else "pants", closeup=str(close.resolve()) if close else None, closeup_cm=float(info.get("fabric_cm", 8)), lace=info.get("lace") == "소매",
                 material=info.get("material", ""), note=info.get("note", ""), image=str(image.resolve()), notes=notes)
