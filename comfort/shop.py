@@ -27,8 +27,21 @@ def load(glb,kind):
     u,w=np.abs(e[:,0]),np.abs(e[:,1]); A,B=(w<.05*u)&(u>1e-4),(u<.05*w)&(w>1e-4); s=np.array([np.median(l[A]/u[A]),np.median(l[B]/w[B])]); return X,tri,q*s,None
 # 뻣뻣한 천은 잘게 나눠야 답이 멈춘다. 60으로는 데님이 앉을 때 압력이 다섯 배까지 크게 나왔다
 fine=lambda pct: 60 if not pct else 120 if pct>=15 else 160 if pct>=8 else 240
+def across(X,tri,cor):
+    """삼각형마다 몸을 두르는 쪽(가로)이 천의 원래 좌표에서 어느 방향인지"""
+    e=np.stack([X[tri[:,1]]-X[tri[:,0]],X[tri[:,2]]-X[tri[:,0]]],1); r=np.stack([cor[:,1]-cor[:,0],cor[:,2]-cor[:,0]],1); n=np.cross(e[:,0],e[:,1]); h=np.stack([n[:,2],0*n[:,0],-n[:,0]],1); h/=np.linalg.norm(h,axis=1)[:,None]+1e-12
+    G=np.einsum("tik,tjk->tij",e,e)+1e-14*np.eye(2); a=np.linalg.solve(G,np.einsum("tik,tk->ti",e,h)[:,:,None])[:,:,0]; d=np.einsum("ti,tik->tk",a,r); return d/(np.linalg.norm(d,axis=1)[:,None]+1e-12)
+def snug(X,tri,cor,B,chest):
+    """몸보다 작은 상의는 화면에 몸에 맞춰 늘린 모양으로 그려져 있다. 그 모양을 원래 크기로 보면 조임이 0이 되므로, 천의 원래 둘레를 치수표로 되돌린다. 소매는 그대로 둔다"""
+    from scipy.spatial import cKDTree
+    if not chest or chest["ease"]>=0: return cor
+    q=X[tri] if cor is None else cor; arm=B.arm[cKDTree(B.v).query(X)[1]]; y=B.hip+.30*B.k; d=X[tri][:,:,1]-y; m=((d>0).sum(1)%3>0)&(arm[tri].max(1)<.5); L=0.
+    for t in np.where(m)[0]:                                    # 가슴 아래 높이에서 자른 천의 원래 둘레. 이미 치수표만 하면 손대지 않는다
+        p=[q[t,a]+(q[t,b]-q[t,a])*d[t,a]/(d[t,a]-d[t,b]) for a,b in ((0,1),(1,2),(2,0)) if (d[t,a]>0)!=(d[t,b]>0)]; L+=np.linalg.norm(p[0]-p[1])
+    if 100*L<=chest["garment"]*1.03: return cor
+    s=1-(1-chest["garment"]/chest["body"])*(1-np.clip(arm[tri].mean(1)/.5,0,1)); h=across(X,tri,q); return q+((s-1)[:,None]*np.einsum("tik,tk->ti",q,h))[:,:,None]*h[:,None]
 def one(job):
-    glb,kind,gsm,name,pct=job; t=time.time(); X,tri,cor,band=load(glb,kind); c=PR.cloth(X,tri,cor,gsm,pct=pct); r=PR.measure(c,PR.Body(glb),name,band,sub=fine(pct)); return name,r,(None if "error" in r else (c.start,c.sm,c.x.copy(),c.stretch,c.pull,c.gap)),time.time()-t
+    glb,kind,gsm,name,pct,*chest=job; t=time.time(); X,tri,cor,band=load(glb,kind); cor=snug(X,tri,cor,PR.Body(glb),chest[0]) if kind=="top" and chest else cor; c=PR.cloth(X,tri,cor,gsm,pct=pct); r=PR.measure(c,PR.Body(glb),name,band,sub=fine(pct)); return name,r,(None if "error" in r else (c.start,c.sm,c.x.copy(),c.stretch,c.pull,c.gap)),time.time()-t
 def room(g,x):
     from scipy.spatial import cKDTree
     b=g.prim("Anny_Body"); B=g.get(b["attributes"]["POSITION"]).astype(float); t=g.get(b["indices"]).reshape(-1,3).astype(int); return np.clip(cKDTree(np.vstack([B,B[t].mean(1)])).query(x)[0]*1000,0,255).astype(np.uint8)
@@ -66,7 +79,7 @@ def main():
                     if not it or not glb.is_file(): continue
                     h=sha(glb); old=J["items"].get(k,{})
                     if old.get("glb")==h and old.get("code")==ver and old.get("fabric")==((FAB.get(q["id"]) or guess(q)) or None) and (a.out/"feel"/f"{k}.bin").is_file(): continue
-                    t=time.time(); gsm=(it.get("cloth") or {}).get("gsm",230); fb=FAB.get(q["id"]) or guess(q); pct=fb.get("pct"); got=list(pool.imap(one,[(str(glb),q["kind"],gsm,n,pct) for n in (PR.ARM if q["kind"]=="top" else PR.LEG)])); r={n:v for n,v,_,_ in got}; (feel_top if q["kind"]=="top" else feel)(a.out/"feel"/f"{k}.bin",glb,got) if all(g[2] for g in got) else None
+                    t=time.time(); gsm=(it.get("cloth") or {}).get("gsm",230); fb=FAB.get(q["id"]) or guess(q); pct=fb.get("pct"); got=list(pool.imap(one,[(str(glb),q["kind"],gsm,n,pct,it["fit"].get("chest")) for n in (PR.ARM if q["kind"]=="top" else PR.LEG)])); r={n:v for n,v,_,_ in got}; (feel_top if q["kind"]=="top" else feel)(a.out/"feel"/f"{k}.bin",glb,got) if all(g[2] for g in got) else None
                     fit=it["fit"].get("waist") or it["fit"].get("chest") or {}; J["items"][k]=dict(glb=h,code=ver,gsm=gsm,fabric=fb or None,N_per_m=round(PR.stiff(pct)) if pct else PR.K,ease=fit.get("ease"),poses=r,seconds=round(time.time()-t)); w=o.with_suffix(".tmp"); w.write_text(json.dumps(J,ensure_ascii=False,indent=1)); w.replace(o); print(k,r,round(time.time()-t),"초",flush=True)
     J["advice"]={}
     for q in D["products"]:                                      # 추천은 사이즈끼리 견준 결과라 다 잰 뒤에 만든다. 치수를 몸에 맞춰 만든 "맞춤"은 파는 사이즈가 아니라 뺀다
