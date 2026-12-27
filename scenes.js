@@ -1,12 +1,15 @@
 // 장면: 테니스장, 골프장, 런웨이, 결혼식장. 사진 없이 도형으로만 만든다. 그리고 발에 신기는 신발
-import * as T from "three";
+import * as T from "three";import {TRAIL,SWIM} from "./sport.js?v=87";
 export const SCENES={
   tennis:{ko:"테니스장",sky:"#dcecff",ground:"#5f8f7a",sun:"#fff6e0",sunI:3.0,amb:1.6,at:[2.4,4.2,2.6]},
   golf:{ko:"골프장",sky:"#d9ebff",ground:"#6f9a55",sun:"#fff3d6",sunI:3.0,amb:1.6,at:[2.8,3.8,2.4]},
   pool:{ko:"수영장",sky:"#dff4ff",ground:"#7fc4d6",sun:"#fffaf0",sunI:2.9,amb:1.75,at:[2.2,4.4,2.8]},
+  gym:{ko:"헬스장",sky:"#eef2f6",ground:"#6d7076",sun:"#fffaf2",sunI:2.6,amb:1.55,at:[1.8,4.4,3.0]},
+  under:{ko:"물속",sky:"#d2f4ff",ground:"#2f8fb8",sun:"#eefcff",sunI:2.6,amb:1.9,at:[1.2,5,1.6]},
   runway:{ko:"런웨이",sky:"#e8ecff",ground:"#3a3c48",sun:"#fff8ee",sunI:2.9,amb:1.15,at:[.6,4.4,3.0]},
   wedding:{ko:"결혼식장",sky:"#fff7ec",ground:"#d9cbb8",sun:"#fff0d8",sunI:2.3,amb:1.8,at:[1.4,4,2.8]},
   climb:{ko:"암벽등반",sky:"#dcebff",ground:"#8a7f70",sun:"#fff2d8",sunI:3.0,amb:1.5,at:[2.4,4.6,3.2]},
+  mountain:{ko:"산길",sky:"#dcecff",ground:"#6d8455",sun:"#fff1d4",sunI:3.0,amb:1.55,at:[2.8,4.4,2.6]},
   interview:{ko:"면접장",sky:"#f2f5f8",ground:"#a8a49c",sun:"#fffaf0",sunI:2.2,amb:1.8,at:[2.6,4.2,1.8]}};
 const tex=(w,h,f,rep)=>{const c=document.createElement("canvas");c.width=w;c.height=h;f(c.getContext("2d"),w,h);const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;if(rep){t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(...rep)}return t};
 // 면접장 자리: a 지원자, b 면접관(z 만큼 떨어져 마주 본다)
@@ -33,6 +36,30 @@ export function makeScene(name){seed=7;const g=new T.Group(),B=(geo,o,x=0,y=0,z=
     const f=[];for(let i=0;i<6;i++)for(let k=0;k<64;k++)f.push([-6.25+i*2.5,-.1,-1.4-k*.375,1,Math.floor(k/4)%2?"#f7f7f7":i%2?"#1c63b8":"#d63a32"]);const cyl=new T.CylinderGeometry(.07,.07,.3,10);cyl.rotateX(Math.PI/2);many(cyl,"#fff",f);
     for(let i=0;i<5;i++){const x0=-5+i*2.5;if(i===2)continue;S(box(.62,.5,.62),"#eef2f3",x0,.25,-.6);S(box(.66,.05,.7),"#1c63b8",x0,.52,-.6)}
     B(new T.PlaneGeometry(36,7.5),{map:tex(2048,420,(x,w,h)=>{x.fillStyle="#eaf1f3";x.fillRect(0,0,w,h);for(let i=0;i<14;i++){const q=x.createLinearGradient(0,20,0,h*.68);q.addColorStop(0,"#bfe2f2");q.addColorStop(1,"#eef8fb");x.fillStyle=q;x.fillRect(i*w/14+8,20,w/14-16,h*.64)}x.fillStyle="#1c63b8";x.fillRect(0,h*.79,w,14)})},0,3.7,-26.6);shade(.34)}
+  // 헬스장: 검은 고무 바닥, 거울 벽, 바벨을 걸어 둔 랙과 덤벨
+  if(name==="gym"){dome("#d9dde2","#d9dde2","#3c3f45");ground([16,12],tex(256,256,(x,w,h)=>{x.fillStyle="#3a3d43";x.fillRect(0,0,w,h);for(let i=0;i<2600;i++){x.fillStyle=["#ffffff16","#00000026","#6f9bd640"][i%3];x.fillRect(rnd()*w,rnd()*h,2,2)}x.strokeStyle="#00000038";x.lineWidth=3;x.strokeRect(0,0,w,h)},[14,10]),1);
+    const pf=B(new T.PlaneGeometry(2.7,2.1),{map:tex(512,400,(x,w,h)=>{x.fillStyle="#b78d5e";x.fillRect(0,0,w,h);for(let i=0;i<9;i++){x.fillStyle=i%2?"#ffffff12":"#0000000d";x.fillRect(i*w/9,0,w/9,h)}x.fillStyle="#26282c";x.fillRect(0,0,w*.17,h);x.fillRect(w*.83,0,w*.17,h)})},0,.001,0);pf.rotation.x=-Math.PI/2;
+    B(new T.PlaneGeometry(14,3.6),{map:tex(2048,526,(x,w,h)=>{x.fillStyle="#e7e5e0";x.fillRect(0,0,w,h);for(let i=0;i<6;i++){const a=w*(.04+i*.155),b=w*.147,q=x.createLinearGradient(a,h*.14,a+b,h*.86);q.addColorStop(0,"#cfdae3");q.addColorStop(.45,"#eef4f8");q.addColorStop(.55,"#dbe5ec");q.addColorStop(1,"#a9b6c0");x.fillStyle=q;x.fillRect(a,h*.14,b,h*.72);x.strokeStyle="#8d959c";x.lineWidth=4;x.strokeRect(a,h*.14,b,h*.72)}x.fillStyle="#2f55e0";x.fillRect(0,h*.90,w,h*.03);x.fillStyle="#4a4d53";x.fillRect(0,h*.95,w,h*.05)})},0,1.8,-3.4);
+    for(const s of[-1,1]){const m=B(new T.PlaneGeometry(9,3.6),{color:s<0?"#d6d4cf":"#dcdad5"},s*6.6,1.8,.9);m.rotation.y=-s*Math.PI/2}
+    for(const x of[-2.6,0,2.6])S(box(1.7,.04,.16),"#ffffff",x,3.3,-1.9,{emissive:"#ffffff"});
+    // 랙과 바벨
+    const met="#24272c",rk=(X,Z)=>{for(const a of[-.62,.62])for(const b of[-.45,.45])S(box(.07,2.25,.07),met,X+a,1.125,Z+b);for(const b of[-.45,.45])S(box(1.31,.07,.07),met,X,2.22,Z+b);for(const a of[-.62,.62]){S(box(.07,.07,.97),met,X+a,2.22,Z);S(box(.07,.07,.97),met,X+a,.05,Z);S(box(.05,.05,1),"#2f55e0",X+a,.72,Z)}const bar=S(new T.CylinderGeometry(.014,.014,2.1,12),"#c5c9ce",X,1.36,Z+.5);bar.rotation.z=Math.PI/2;for(const s of[-1,1])for(const[d,r,c]of[[.80,.225,"#1d1f23"],[.86,.225,"#1d1f23"],[.92,.17,"#c43a32"]]){const p=S(new T.CylinderGeometry(r,r,.045,28),c,X+s*d,1.36,Z+.5);p.rotation.z=Math.PI/2}};rk(-1.95,-2.2);rk(2.3,-2.35);
+    // 덤벨 거치대
+    for(const y of[.38,.78])S(box(1.5,.05,.36),met,.2,y,-2.95);for(const a of[-.5,.9])S(box(.06,.9,.36),met,a,.45,-2.95);const hx=new T.CylinderGeometry(.075,.075,.09,6);hx.rotateX(Math.PI/2);const H=[];for(const y of[.38,.78])for(let i=0;i<6;i++)for(const b of[-.1,.1])H.push([-.36+i*.225,y+.1,-2.95+b,.8+.07*i]);many(hx,"#2b2e33",H.map(q=>[...q,"#2b2e33"]));
+    // 짐볼과 원판
+    S(new T.SphereGeometry(.32,28,18),"#4a78c8",3.6,.32,-1.2);const pl=S(new T.CylinderGeometry(.225,.225,.05,28),"#1d1f23",-3.2,.225,-1.2);pl.rotation.x=Math.PI/2-.25;shade(.5)}
+  // 물속: 위에는 물결치는 수면, 아래에는 타일 바닥과 빛 무늬가 있다. 헤엄친 만큼 바닥이 뒤로 흐르고 물방울이 올라간다
+  if(name==="under"){B(new T.SphereGeometry(45,32,16),{side:T.BackSide,map:tex(16,512,(x,w,h)=>{const q=x.createLinearGradient(0,0,0,h);q.addColorStop(0,"#d8f7ff");q.addColorStop(.40,"#8fdcf0");q.addColorStop(.49,"#4db4d6");q.addColorStop(.56,"#2b8fbb");q.addColorStop(1,"#1d6f9d");x.fillStyle=q;x.fillRect(0,0,w,h)})});
+    const sea=new T.Group();sea.rotation.y=SWIM.yaw*Math.PI/180;g.add(sea);const put=m=>{sea.add(m);return m},net=(x,w,h,n,col,a)=>{/* 물결을 지난 빛: 끊어지지 않는 그물 무늬 */x.strokeStyle=col;x.lineCap="round";const c=w/n,p=(i,k)=>{const r=Math.sin(((i+n)%n)*127.1+((k+n)%n)*311.7)*43758.5,u=r-Math.floor(r),q=Math.sin(((i+n)%n)*269.5+((k+n)%n)*183.3)*43758.5,v=q-Math.floor(q);return[(i+u*.9)*c,(k+v*.9)*c]};for(const[lw,al]of[[9,.10*a],[4.5,.22*a],[1.8,.6*a]]){x.lineWidth=lw;x.globalAlpha=al;for(let i=-1;i<=n;i++)for(let k=-1;k<=n;k++)for(const[di,dk]of[[1,0],[0,1]]){const A=p(i,k),C=p(i+di,k+dk),M=p(i+dk,k+di);x.beginPath();x.moveTo(...A);x.quadraticCurveTo((A[0]+C[0]*.6+M[0]*.4)/2,(A[1]+C[1]*.6+M[1]*.4)/2,...C);x.stroke()}}x.globalAlpha=1};
+    const fade=tex(256,256,(x,w,h)=>{const q=x.createRadialGradient(w/2,h/2,10,w/2,h/2,w/2);q.addColorStop(0,"#fff");q.addColorStop(.35,"#ccc");q.addColorStop(1,"#000");x.fillStyle=q;x.fillRect(0,0,w,h)});
+    const tile=tex(1024,1024,(x,w,h)=>{x.fillStyle="#58b9d6";x.fillRect(0,0,w,h);x.strokeStyle="#ffffff38";x.lineWidth=2;for(let i=0;i<=16;i++){x.beginPath();x.moveTo(i*64,0);x.lineTo(i*64,h);x.moveTo(0,i*64);x.lineTo(w,i*64);x.stroke()}x.fillStyle="#1b5583";x.fillRect(w/2-44,0,88,h);net(x,w,h,9,"#eaffff",.8)},[8,8]),fl=put(new T.Mesh(new T.PlaneGeometry(26,26),new T.MeshBasicMaterial({map:tile,alphaMap:fade,transparent:true,depthWrite:false,fog:false})));fl.rotation.x=-Math.PI/2;fl.position.y=-.004;
+    const wave=tex(1024,1024,(x,w,h)=>{x.fillStyle="#a9e8f6";x.fillRect(0,0,w,h);net(x,w,h,7,"#ffffff",1.3)},[6,6]),top=put(new T.Mesh(new T.PlaneGeometry(30,30),new T.MeshBasicMaterial({map:wave,alphaMap:fade,transparent:true,opacity:.9,side:T.DoubleSide,depthWrite:false,fog:false})));top.rotation.x=Math.PI/2;top.position.y=1.98;
+    // 수면에서 비스듬히 내려오는 빛줄기
+    const ray=tex(64,256,(x,w,h)=>{const d=x.createImageData(w,h);for(let y=0;y<h;y++)for(let i=0;i<w;i++){const u=i/(w-1)*2-1,o=4*(y*w+i);d.data[o]=d.data[o+1]=d.data[o+2]=255;d.data[o+3]=255*Math.pow(1-Math.abs(u),2)*Math.pow(1-y/h,1.3)}x.putImageData(d,0,0)});const rays=[[-3.2,-2.4,.9,.16],[-1.4,-3.1,1.3,.13],[.6,-2.6,.7,.18],[2.3,-3.4,1.5,.12],[4.0,-2.8,.9,.15],[-5.2,-3.6,1.4,.12]].map(([x,z,w,a],i)=>{const m=B(new T.PlaneGeometry(w,3.2),{map:ray,transparent:true,opacity:a,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide},x,.6,z);m.rotation.z=-.24;m.userData.a=a;return m});
+    // 레인 줄: 수면에 떠 있다
+    const f=[];for(const x of[-1.35,3.9])for(let k=0;k<70;k++)f.push([x*-1,1.93,-10+k*.3,1,Math.floor(k/4)%2?"#f3fbfd":"#d6503f"]);const cyl=new T.CylinderGeometry(.055,.055,.26,10);cyl.rotateX(Math.PI/2);const rope=many(cyl,"#fff",f);g.remove(rope);put(rope);
+    const N=46,bub=[...Array(N)].map(()=>[(rnd()-.5)*4.6,rnd(),(rnd()-.5)*3.4-.4,.007+rnd()*.016,.25+rnd()*.35,rnd()*6]),bm=many(new T.SphereGeometry(1,12,8),"#ffffff",bub.map(b=>[b[0],b[1],b[2],b[3],"#f2feff"]),{transparent:true,opacity:.62}),o3=new T.Object3D();
+    g.userData.flow=t=>{const d=t*.85;tile.offset.y=-(d/3.25)%1;wave.offset.set(.02*Math.sin(t*.5),-(d*.75/5)%1);rope.position.z=-(d%2.4);rays.forEach((m,i)=>m.material.opacity=m.userData.a*(.72+.28*Math.sin(t*.9+i*1.7)));bub.forEach((b,i)=>{const y=(b[1]+t*b[4]/1.9)%1;o3.position.set(b[0]+.03*Math.sin(t*2.1+b[5]),y*1.92+.03,b[2]);o3.scale.setScalar(b[3]*(.7+.5*y));o3.updateMatrix();bm.setMatrixAt(i,o3.matrix)});bm.instanceMatrix.needsUpdate=true};g.userData.flow(0);shade(.2)}
   if(name==="golf"){dome("#4f97dc","#d6e9f6","#a9c79a",true);ground([90,90],tex(512,512,(x,w,h)=>{x.fillStyle="#6da44d";x.fillRect(0,0,w,h);for(let i=0;i<8;i++){x.fillStyle=i%2?"#5f9743":"#78b057";x.fillRect(i*w/8,0,w/8,h)}for(let i=0;i<14000;i++){x.fillStyle=i%2?"#ffffff0d":"#0000000f";x.fillRect(rnd()*w,rnd()*h,2,4)}},[6,6]));
     for(const[x,z,rx,ry,c]of[[-16,-24,14,3.4,"#5b9244"],[12,-28,18,4.2,"#669d4b"],[30,-22,13,3.0,"#578c42"],[-34,-26,14,4.0,"#629948"]]){const m=S(new T.SphereGeometry(1,36,18),c,x,-.6,z);m.scale.set(rx,ry,9)}
     const green=B(new T.CircleGeometry(4.6,48),{color:"#8cc766"},3.2,.004,-14);green.rotation.x=-Math.PI/2;green.scale.y=.7;const sand=B(new T.CircleGeometry(2.1,40),{color:"#eadcb0"},-3.6,.006,-9.5);sand.rotation.x=-Math.PI/2;sand.scale.y=.5;
@@ -59,6 +86,20 @@ export function makeScene(name){seed=7;const g=new T.Group(),B=(geo,o,x=0,y=0,z=
     // 밧줄: 손이 잡는 자리에 위에서 바닥까지 늘어진다
     for(const rx of[0,-1.75]){B(new T.CylinderGeometry(.012,.012,6.2,10),{color:"#e2572e",map:tex(8,64,x=>{x.fillStyle="#fff";x.fillRect(0,0,8,64);x.fillStyle="#3b6fb3";for(let i=0;i<64;i+=16)x.fillRect(0,i,8,5)},[1,60])},rx,3.1,-.24);const coil=S(new T.TorusGeometry(.16,.03,8,28),"#e2572e",rx+.02,.03,-.22);coil.rotation.x=Math.PI/2;S(new T.TorusGeometry(.05,.012,8,20),"#c9ccd2",rx,6.2,-.27);
     }trees([[-9.5,3,2.4,"#5c8a4a"],[9.5,2.4,2.2,"#5c8a4a"]]);shade(.4)}
+  // 산길: 돌계단이 앞으로 올라가고, 걷는 만큼 길과 나무가 뒤로 내려간다. 8칸마다 같은 모양이 되풀이되어 끝이 없다
+  if(name==="mountain"){dome("#4f97dc","#d9e9f3","#b7c9b4",true);const{run,rise,z0,yaw,loop}=TRAIL,k=rise/run,N=8,P=N*run,hill=new T.Group(),flow=new T.Group(),base=g.children.length;hill.rotation.y=yaw*Math.PI/180;hill.add(flow);
+    // 먼 산 능선 세 겹
+    [["#9db7c9",30,8.5],["#7f9f9a",25,6.4],["#6b8c6f",20,4.4]].forEach(([c,r,h],n)=>{const p=[],m=72;for(let i=0;i<=m;i++){const a=i/m*2*Math.PI,q=h*(.62+.24*Math.sin(a*3+n*2)+.13*Math.sin(a*7+n)+.07*Math.sin(a*17+n*5));p.push(Math.cos(a)*r,-3,Math.sin(a)*r,Math.cos(a)*r,q,Math.sin(a)*r)}const ix=[];for(let i=0;i<m;i++)ix.push(2*i,2*i+1,2*i+2,2*i+1,2*i+3,2*i+2);const q=new T.BufferGeometry();q.setAttribute("position",new T.Float32BufferAttribute(p,3));q.setIndex(ix);B(q,{color:c,side:T.DoubleSide})});
+    // 비탈: 흙길과 풀밭. 무늬도 8칸 간격으로 되풀이된다
+    const len=Math.hypot(run,rise)/run,W=34,L=P*12,tilt=Math.atan(k),slope=new T.Mesh(new T.PlaneGeometry(W,L*len),new T.MeshBasicMaterial({fog:false,map:tex(1024,256,(x,w,h)=>{x.fillStyle="#64864a";x.fillRect(0,0,w,h);for(let i=0;i<9000;i++){x.fillStyle=["#4f7038","#7a9a58","#5a7a42","#86a563"][i%4]+"88";const a=rnd()*w,b=rnd()*h;x.fillRect(a,b,2,5)}const c=w/2,q=w/W*1.25;for(let i=0;i<5200;i++){const a=(rnd()+rnd()-1)*q;x.fillStyle=["#8a7355","#9a8262","#7b6549","#a08a6b"][i%4]+"aa";x.beginPath();x.ellipse(c+a,rnd()*h,3+rnd()*5,2+rnd()*3,0,0,7);x.fill()}},[1,12])}));slope.rotation.x=-Math.PI/2-tilt;slope.rotation.order="XYZ";slope.position.set(0,-.075,.0);flow.add(slope);
+    const list=(geo,col,L2)=>{const m=many(geo,col,L2);g.remove(m);flow.add(m)},st=[],rock=[],leaf=[],trunk=[],grass=[];
+    for(let i=0;i<N;i++){const w=1.25+rnd()*.35,x=(rnd()-.5)*.16,c=["#a59d8f","#989082","#b0a899","#8f887b"][i%4],r2=(rnd()-.5)*.05;const side=[[rnd()<.5?-1:1,rnd()],[1,rnd()],[-1,rnd()]],tr=/* 보는 사람 쪽(-)에는 나무를 두지 않는다 */[[1,2.4+rnd()*1.0,1.7+rnd()*.8],[1,4.0+rnd()*1.6,2.2+rnd()*1.0],[1,6+rnd()*2,2.6+rnd()*1.2],[1,8.5+rnd()*3,3+rnd()*1.3]].filter((_,q)=>(i+q)%2===0),gs=Array.from({length:9},()=>[(rnd()<.5?-1:1)*(.9+rnd()*2.6),rnd()*run,rnd()]);
+      for(let j=-3;j<4;j++){const n=i+j*N,z=n*run+z0+.05,y=n*rise+z0*k;st.push([x,y-.07,z,[w,.14,run*1.14],c,r2]);st.push([x+(i%2?-.32:.36),y-.069,z-.004,[w*.42,.1435,run*1.17],["#9c9486","#a8a092"][i%2],-r2]);
+        side.forEach(([s,q],e)=>rock.push([s*(1.0+q*.5+e*.25),y-.04,z+q*run,[.12+q*.16,.09+q*.12,.11+q*.14],["#8d8577","#9b9384","#7f786b"][e],q*6]));
+        gs.forEach(([a,b,q])=>grass.push([a,y+b*k-.02,z+b,[.05+q*.05,.07+q*.10,.05+q*.05],["#58793d","#6d9049","#4d6d36"][Math.floor(q*3)],q*6]));
+        tr.forEach(([s,a,h],e)=>{const X=s*a,Y=y-.1;trunk.push([X,Y+h*.45,z,[h*.045,h*.95,h*.045],"#5d4733"]);for(let q=0;q<4;q++)leaf.push([X,Y+h*(.62+q*.24),z,[h*(.36-q*.075),h*.40,h*(.36-q*.075)],["#3f6b3a","#4a7a42","#39633a","#54844a"][(q+e+i)%4],q])})}}
+    list(box(1,1,1),"#a59d8f",st);list(new T.DodecahedronGeometry(1,0),"#8d8577",rock);list(new T.ConeGeometry(1,2,5),"#58793d",grass);list(new T.CylinderGeometry(1,1.25,1,7),"#5d4733",trunk);list(new T.ConeGeometry(1,1,9),"#3f6b3a",leaf);g.add(hill);
+    g.userData.flow=t=>{const s=(t/loop*2*run)%P;flow.position.set(0,-s*k,-s)};g.userData.flow(0)}
   if(name==="interview"){const z0=-2.6,x0=-2.7;ground([7,7.6],tex(256,256,(x,w,h)=>{x.fillStyle="#a9a69f";x.fillRect(0,0,w,h);for(let i=0;i<5000;i++){x.fillStyle=i%2?"#00000010":"#ffffff14";x.fillRect(rnd()*w,rnd()*h,2,2)}x.strokeStyle="#0000000d";x.strokeRect(0,0,w,h)},[7,8]),1.2);dome("#eef1f4","#eef1f4","#d5d2cb");
     const wall=(w,x,z,ry,f)=>{const m=B(new T.PlaneGeometry(w,3),{map:tex(1024,Math.round(1024*3/w),f)},x,1.5,z);m.rotation.y=ry},base=(x,w,h)=>{x.fillStyle="#f1f0ec";x.fillRect(0,0,w,h);x.fillStyle="#c9c5bc";x.fillRect(0,h-h*.035,w,h*.035)};
     // 옆벽에는 창, 앞뒤 벽에는 문과 시계
@@ -70,7 +111,7 @@ export function makeScene(name){seed=7;const g=new T.Group(),B=(geo,o,x=0,y=0,z=
     for(const x of SEATS.b){const p=B(new T.PlaneGeometry(.21,.297),{color:"#ffffff"},x,.765,dz+.03);p.rotation.x=-Math.PI/2}
     S(new T.CylinderGeometry(.17,.13,.36,18),"#e7e4dd",-2.3,.18,-2.2);const lf=[];for(let i=0;i<26;i++){const a=rnd()*7,r=rnd()*.24;lf.push([-2.3+Math.cos(a)*r,.5+rnd()*.8,-2.2+Math.sin(a)*r,[.05,.16,.02],["#5f8c56","#729e66"][i%2],a])}many(new T.SphereGeometry(1,8,6),"#5f8c56",lf);
     for(const x of SEATS.a){const m=B(new T.PlaneGeometry(.8,.9),{color:"#000",transparent:true,opacity:.13,depthWrite:false},x,.003,-.25);m.rotation.x=-Math.PI/2;m.renderOrder=1}}
-  g.userData=SCENES[name];return g}
+  g.userData={...SCENES[name],flow:g.userData.flow};return g}
 
 // 신발: 그 체형의 발 모양을 앞뒤로 잘라 재고, 그보다 조금 크게 감싼다. 발목뼈에 붙어 함께 움직인다. low=굽 낮은 구두
 export const SOLE=.022;

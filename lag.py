@@ -29,6 +29,16 @@ def save(d, path=None):
     finally: c.close()
 
 
+def clip(d, f, path=None):
+    """녹화 영상 한 개의 정보. 영상은 out/clips 폴더에 두고 여기에는 파일 이름만 적는다"""
+    s = lambda k: str(d.get(k, ""))[:40]; c = db(path)
+    try:
+        with c:
+            c.execute("CREATE TABLE IF NOT EXISTS clip(id INTEGER PRIMARY KEY, at TEXT NOT NULL, file TEXT NOT NULL UNIQUE, mode TEXT NOT NULL, version TEXT, body TEXT, top TEXT, pants TEXT, sec REAL, bytes INTEGER)")
+            c.execute("INSERT INTO clip(at,file,mode,version,body,top,pants,sec,bytes) VALUES(?,?,?,?,?,?,?,?,?)", (datetime.now().isoformat(" ", "seconds"), f.name, s("mode"), s("version"), s("body"), s("top"), s("pants"), float(d.get("sec") or 0), f.stat().st_size))
+    finally: c.close()
+
+
 def summary(path=None):
     """버전·동작마다 몇 번 쟀고 평균이 얼마인지. last: 방식마다 마지막 측정"""
     c = db(path)

@@ -3,7 +3,7 @@
 
   python studio.py            http://localhost:8001 을 연다. 내 컴퓨터에서만 열린다.
 """
-import base64, json, os, re, shutil, sys, threading, time, traceback
+import base64, json, os, re, shutil, sys, threading, time, traceback, urllib.parse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -71,9 +71,25 @@ class H(SimpleHTTPRequestHandler):
         if self.path.split("?")[0].endswith(".db"): return self.js(dict(error="없는 주소"), 404)
         super().do_GET()
     def do_POST(self):
-        if self.path not in ("/make", "/lag"): return self.js(dict(error="없는 주소"), 404)
+        film = self.path.startswith("/clip?")
+        if self.path not in ("/make", "/lag") and not film: return self.js(dict(error="없는 주소"), 404)
         if self.headers.get("Origin") and not re.match(r"http://(localhost|127\.0\.0\.1):", self.headers["Origin"]): return self.js(dict(error="막힘"), 403)
         n = int(self.headers["Content-Length"])
+        if film:                                              # 녹화하기: 영상은 이 컴퓨터의 out/clips 에만 쌓인다 (git 에 올라가지 않는다)
+            if n > 200_000_000: return self.js(dict(error="너무 큼"), 413)
+            d = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1])); ver = re.sub(r"[^\w.-]", "", d.get("version", ""))[:12]
+            if d.get("mode") not in ("follow", "wear"): return self.js(dict(error="녹화 형식이 다르다"), 400)
+            if d.get("joints"):                               # 관절 위치 숫자만 따로 둔다. 얼굴과 배경이 없어 고칠 때는 이것부터 쓴다
+                f = OUT / "clips" / Path(d["joints"]).name
+                if not f.exists(): return self.js(dict(error="없는 녹화"), 404)
+                f.with_suffix(".json").write_bytes(self.rfile.read(n)); return self.js(dict(file=f.with_suffix(".json").name))
+            f = OUT / "clips" / f"{d['mode']}_{time.strftime('%m%d_%H%M%S')}_{ver}{'.mp4' if 'mp4' in self.headers.get('Content-Type', '') else '.webm'}"; f.parent.mkdir(parents=True, exist_ok=True)
+            with open(f, "wb") as o:
+                while n > 0:
+                    b = self.rfile.read(min(n, 1 << 20))
+                    if not b: break
+                    o.write(b); n -= len(b)
+            lag.clip(d, f); return self.js(dict(file=f.name))
         if n > 60_000_000: return self.js(dict(error="사진이 너무 큼"), 413)
         if self.path == "/lag":                               # 지연 측정이 끝나면 화면이 저절로 보낸다
             if n > 100_000: return self.js(dict(error="너무 큼"), 413)

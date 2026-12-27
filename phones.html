@@ -12,7 +12,7 @@ main{flex:1;min-height:0;display:flex;justify-content:center;gap:clamp(10px,1.5v
 <script type="module">
 // 같은 옷을 다섯 사람에게 입힌다. 휴대폰을 누르면 그 사람의 아바타와 내 영상이 나란히 나온다
 const SAME={top:"gradknit",ts:"L",bottom:"bluedenim",size:"XL"},WHO=["p","h","o","n","q"],$=i=>document.getElementById(i);
-const OWN={p:["diadora_top","tennis","테니스 칠 때 입을 옷"],h:["kolonsport_JWTBX25161MML","kolonsport_JWPNX25071CHA","등산할 때 입을 옷"],o:["rinaldi_tweed","aline","결혼식에 입을 옷"],n:["goldenbear_top","goldenbear_golf","골프 칠 때 입을 옷"],q:["cambridge_shirt","series_SAPNA26011CHX","면접에 입을 옷"]};
+const OWN={p:["diadora_top","tennis","테니스 칠 때 입을 옷"],h:["kolonsport_TLTBX26101NAY","kolonsport_JWPNX25071CHA","등산할 때 입을 옷"],o:["rinaldi_tweed","rinaldi","결혼식에 입을 옷"],n:["benum_rashguard","okkane_leggings","수영할 때 입을 옷"],q:["cambridge_shirt","series_SAPNA26011CHX","면접에 입을 옷"]};
 const SKIRT={tennis:"테니스 스커트",aline:"검정 롱치마"};
 const[D,C]=await Promise.all(["items","comfort"].map(n=>fetch(`./out/${n}.json`).then(r=>r.json()))),by=i=>D.products.find(p=>p.id===i);
 let mode="same";const phones=WHO.map(g=>{const a=document.createElement("a"),[,name,cm]=(D.bodies.find(b=>b[0]===g)[1].match(/^(.*) (\d+)$/));a.className="phone";

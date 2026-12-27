@@ -11,7 +11,7 @@ image 열: 흰/회색 단색 배경의 앞면 사진, 또는 위=앞면 아래=�
 """
 import argparse, csv, io, json, struct, time, traceback
 from pathlib import Path
-import numpy as np
+import numpy as np, cv2
 from PIL import Image
 from scipy import ndimage
 from scipy.spatial import ConvexHull, cKDTree
@@ -268,14 +268,14 @@ def sew(views, spec, bv, bf, rows=72, N=36, cling=0, rc=None, legs=True):
     u = np.linspace(0, 1, N + 1); ul = np.linspace(0, 1, H + 1)
     girth = lambda b: np.linalg.norm(np.diff(np.vstack([(c := b[2:, None] * np.c_[np.cos(th), np.sin(th)]), c[:1]]), axis=0), axis=1).sum()
     seg = lambda c: np.linalg.norm(np.diff(c, axis=0), axis=1).sum()
-    allw0, legw0 = allw, legw; allw, legw = allw.copy(), legw.copy()   # cling: 늘려 입는 옷(레깅스). 몸보다 작은 줄은 몸에서 cling(m)만큼 뜬 둘레로 그린다. 진짜 옷 크기는 allw0, legw0
+    allw0, legw0 = allw, legw; allw, legw = allw.copy(), legw.copy()   # cling: 늘려 입는 옷(레깅스). 몸보다 작은 줄과 치수표에 없는 무릎·밑단은 몸에서 cling(m)만큼 뜬 둘레로 그린다. 진짜 옷 크기는 allw0, legw0
     fu = fl = 1.0
     for it in range(9):
         P = np.zeros((2, 2, rows + 1, H + 1, 3)); body_g = np.zeros(rows + 1)          # [앞/뒤][+x/-x][행][바깥->안]
         for r, y in enumerate(yrow):
             g = at(G, np.clip(y, .085 * np.ptp(bv[:, 1]), ycr - .015));   # 발목 아래는 발 모양을 따라가지 않고 그대로 떨어짐
             lp, _ = wrap(g[2:], legw[r], ul, None, th); rx = max(lp[0][:, 0].max(), -min(lp[0][:, 0].min(), lp[1][:, 0].min()))
-            if cling and legs and r > rc: legw[r] = max(legw0[r], girth(g) / 2 + np.pi * cling); lp, _ = wrap(g[2:], legw[r], ul, None, th)
+            if cling and legs and r > rc: legw[r] = girth(g) / 2 + np.pi * cling; lp, _ = wrap(g[2:], legw[r], ul, None, th)
             cx = max(g[0], -min(lp[0][:, 0].min(), lp[1][:, 0].min()) + .002); w = at(W, max(y, ycr + .015)); w[0] = 0
             if cling and r <= rc: allw[r] = max(allw0[r], girth(w) / 2 + np.pi * cling)
             wp, _ = wrap(w[2:], allw[r], u, None, th); sm = lambda a_: (lambda q: q * q * (3 - 2 * q))(np.clip((r / rc - a_) / (1 - a_), 0, 1))
@@ -323,6 +323,7 @@ def sew(views, spec, bv, bf, rows=72, N=36, cling=0, rc=None, legs=True):
     atlas = Image.new("RGB", (2 * SZ, SZ))
     for n, q in enumerate((fr, views[1] if len(views) > 1 else fr)):
         atlas.paste(Image.fromarray(q["img"]).resize((SZ, SZ), Image.LANCZOS), (n * SZ, 0))
+    atlas = Image.fromarray(clean_edge(np.asarray(atlas))[0])
     buf = io.BytesIO(); atlas.save(buf, "JPEG", quality=92)
     dims = dict(length=np.linalg.norm(np.diff(P[0, 0, :, 0], axis=0), axis=1).sum(), rise=np.linalg.norm(np.diff(P[0, 0, :rc + 1, 0], axis=0), axis=1).sum(), **{k: real(lv[k], k in ("thigh", "hem")) for k in ("waist", "hip", "thigh", "hem")})
     rr_ = np.arange(rows + 1); short = (np.where(rr_ <= rc, 2 * allw, 2 * legw) < body_g - .005) & ((rr_ <= lv["hip"]) | (rr_ > rc)); col = np.tile(np.repeat(short, H + 1), 4), np.tile(np.repeat((rr_ > lv["hip"] + 1) & (rr_ <= rc + 2), H + 1), 4)
@@ -377,6 +378,24 @@ def hang(v, f, bv, bf, spec, rows=72, N=36):
     return x[inv], dims()
 
 
+def clean_edge(rgb):
+    """한 가지 색 옷의 사진에서 옷이 아닌 조각을 지운다. 사진 가장자리의 밝은 테두리, 가랑이 사이로 비친 배경, 옆선에서 잘린 글자가 옷 옆면에 흰 조각으로 남던 것이다.
+    무늬가 있는 옷은 어디까지가 옷인지 알 수 없어 건드리지 않는다. 돌려주는 값: (그림, 지운 비율 %)"""
+    L=cv2.cvtColor(rgb.astype(np.float32)/255,cv2.COLOR_RGB2LAB);h,w=L.shape[:2]
+    c=np.vstack([L[int(h*.1):int(h*.75),int(w*(k+a)):int(w*(k+b))].reshape(-1,3) for k in(0,.5) for a,b in((.08,.2),(.3,.42))]);m=np.median(c,0)
+    C=np.hypot(m[1],m[2]);d=np.hypot(c[:,1]-m[1],c[:,2]-m[2])
+    if C<18 or np.percentile(d,90)>.35*C: return rgb,0.                     # 무채색이거나 무늬가 있는 옷
+    top=np.percentile(c[:,0],98);u=(np.arange(w)/w*4)%1;side=np.minimum(u,1-u)[None]<.3;D=np.hypot(L[...,1]-m[1],L[...,2]-m[2]);bad=(L[...,0]>top+4)|(side&(L[...,0]>m[0]*.45)&((L[...,0]>top+1)|(D>max(np.percentile(d,97)*1.15,6))))|((L[...,0]>m[0]*.8)&(np.hypot(L[...,1],L[...,2])<.5*C))
+    dark=(L[...,0]<m[0]*.45).astype(np.uint8);q,lab,st,_=cv2.connectedComponentsWithStats(dark);big=np.isin(lab,[i for i in range(1,q) if st[i,4]>.005*h*w]);bad|=(dark>0)&~big   # 넓은 검은 부분은 옷의 배색이다
+    bad=cv2.morphologyEx(bad.astype(np.uint8),cv2.MORPH_OPEN,np.ones((2,2),np.uint8));bad=cv2.dilate(bad,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(21,21)))>0;bad&=~big
+    ok=(~bad)&(L[...,0]>m[0]*.45);k=ok.astype(np.float32)[...,None];P=w//8;pad=lambda a:cv2.copyMakeBorder(a,0,0,P,P,cv2.BORDER_WRAP);x=rgb.astype(np.float32)
+    n=np.zeros_like(x);t=np.zeros((h,w,1),np.float32)
+    for s in(10,30,90):                                                      # 가까운 천의 색부터 채운다
+        a=cv2.GaussianBlur(pad(x*k),(0,0),s)[:,P:-P];b=cv2.GaussianBlur(pad(k),(0,0),s)[:,P:-P,None];g=np.clip(b/.15,0,1)*(1-t);n+=g*a/np.maximum(b,1e-4);t+=g
+    n=n/np.maximum(t,1e-3);n[t[...,0]<.05]=np.median(rgb[ok],0) if ok.any() else 0;f=cv2.GaussianBlur(bad.astype(np.float32),(0,0),3)[...,None];f=np.maximum(f,bad[...,None]*1.)*~big[...,None]
+    return np.clip(x*(1-f)+n*f,0,255).astype(np.uint8),float(bad.mean()*100)
+
+
 def set_texture(rig, pants, data, mime):
     rig.bin += b"\0" * (-len(rig.bin) % 4)
     rig.j["bufferViews"].append(dict(buffer=0, byteOffset=len(rig.bin), byteLength=len(data))); rig.bin += data
@@ -406,6 +425,26 @@ material:
 save_stride: 10
 check_stride: 30
 """)
+
+
+import json, struct
+from scipy import sparse
+from scipy.spatial import cKDTree
+def hug(path,gap=.0035):
+    """늘려 입는 바지: 살에서 떨어진 천을 살에서 gap(m)만큼만 띄워 붙인다. 허리 고무줄 위쪽과 가랑이 사이는 그대로 둔다"""
+    b=bytearray(open(path,'rb').read());n=struct.unpack('<I',b[12:16])[0];j=json.loads(b[20:20+n]);base=28+n
+    def acc(i):
+        a=j['accessors'][i];v=j['bufferViews'][a['bufferView']];o=base+v.get('byteOffset',0)+a.get('byteOffset',0);t={5126:np.float32,5125:np.uint32,5123:np.uint16}[a['componentType']];k={'VEC3':3,'SCALAR':1,'VEC2':2,'VEC4':4}[a['type']];return np.frombuffer(b,t,a['count']*k,o).reshape(-1,k)
+    M={m['name']:m['primitives'][0] for m in j['meshes']};B=next(q for k,q in M.items() if not k.startswith(('pants','top')));P=M['pants_clean'];v=acc(P['attributes']['POSITION']);bv=acc(B['attributes']['POSITION']).astype(float);bf=acc(B['indices']).reshape(-1,3).astype(int)
+    N=np.zeros_like(bv);fn=np.cross(bv[bf[:,1]]-bv[bf[:,0]],bv[bf[:,2]]-bv[bf[:,0]]);[np.add.at(N,bf[:,k],fn) for k in range(3)];w=np.array([[1,0,0],[0,1,0],[0,0,1],[.5,.5,0],[0,.5,.5],[.5,0,.5],[1/3]*3]);S=np.einsum('kj,fjc->fkc',w,bv[bf]).reshape(-1,3);SN=np.einsum('kj,fjc->fkc',w,N[bf]).reshape(-1,3);SN/=np.linalg.norm(SN,axis=1)[:,None]+1e-12
+    SN*=np.sign(((S-S.mean(0))*SN)[:,[0,2]].sum());side=S[:,0]>0;x=v.astype(float).copy();out=x.copy();
+    for s in (True,False):                      # 다른 쪽 다리에 붙지 않게 왼쪽과 오른쪽을 따로 본다
+        q=np.nonzero((x[:,0]>0)==s)[0];T=cKDTree(S[side==s]);d,i=T.query(x[q],k=6);p=S[side==s][i].mean(1);m=SN[side==s][i].mean(1);m/=np.linalg.norm(m,axis=1)[:,None];h=((x[q]-p)*m).sum(1);out[q]=x[q]-m*np.maximum(0,h-gap)[:,None]
+    # 같은 자리 점을 묶어 움직임을 고르게 편다
+    key,inv=np.unique(np.round(x*2e4).astype(int),axis=0,return_inverse=True);inv=inv.ravel();f=inv[acc(P['indices']).reshape(-1,3).astype(int)];K=len(key);D=np.zeros((K,3));c=np.bincount(inv,minlength=K)[:,None];np.add.at(D,inv,out-x);D/=c
+    E=np.vstack([f[:,[0,1]],f[:,[1,2]],f[:,[2,0]]]);A=sparse.coo_matrix((np.ones(2*len(E)),(np.r_[E[:,0],E[:,1]],np.r_[E[:,1],E[:,0]])),(K,K)).tocsr();deg=np.asarray(A.sum(1)).ravel()[:,None]+1e-9
+    for _ in range(3): D=.5*D+.5*(A@D)/deg
+    y=x[:,1];top=y.max();keep=np.clip((top-.05-y)/.08,0,1)[:,None];v2=(x+D[inv]*keep).astype(np.float32);a=j['accessors'][P['attributes']['POSITION']];vw=j['bufferViews'][a['bufferView']];o=base+vw.get('byteOffset',0)+a.get('byteOffset',0);b[o:o+v2.nbytes]=v2.tobytes();open(path,'wb').write(b);return path
 
 
 def process(row, a, rig_path):
@@ -503,6 +542,7 @@ def process(row, a, rig_path):
     pA["POSITION"] = rig.add(v.astype(np.float32), "VEC3"); pA["NORMAL"] = rig.add(normals(v, f, wv, wf), "VEC3")
     pA["JOINTS_0"] = rig.add(top.astype(np.uint16), "VEC4"); pA["WEIGHTS_0"] = rig.add(w.astype(np.float32), "VEC4")
     rig.save(a.out / f"{row['sku']}.glb")
+    if cling and not band: hug(a.out / f"{row['sku']}.glb")   # 레깅스는 밑단까지 살에 붙인다
     # 검수
     i = tree.query(wv)[1]
     dep = -np.einsum("ij,ij->i", wv - bv[i], bn[i]); inside = dep > .002
