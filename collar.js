@@ -44,7 +44,7 @@ export class Collar{
     for(let i=0;i<N;i++){const e=c[i],l=e.clone().applyMatrix4(I),a=Math.atan2(l.x,l.z),out=V(Math.sin(a),0,Math.cos(a)).transformDirection(F),down=out.clone().multiplyScalar(.75).addScaledVector(up,-.66).normalize(),n=out.clone().multiplyScalar(.66).addScaledVector(up,.75).normalize();
       if(kind==="crew"){// 도톰한 띠: 바깥 아래에서 위로 올라와 안쪽으로 넘어간다
         const w=[[.018,.0004],[.0165,.0026],[.009,.0034],[.0015,.0032],[-.0018,.0012],[-.0012,-.0016],[.010,-.0035]];for(let r=0;r<7;r++)put(r,i,e.clone().addScaledVector(down,w[r][0]*size).addScaledVector(n,w[r][1]*size))}
-      else{const ty=this.top[i],b=this.ang[i],near=this.radius(b,ty)+(kind==="mock"?.0055:.007),t=V(Math.sin(b)*near,ty,Math.cos(b)*near).applyMatrix4(F),low=e.clone().addScaledVector(down,.006*size).addScaledVector(n,.004*size);
+      else{/* 웹캠에서는 목 뒤쪽이 옆으로 뿔처럼 올라와 턱에 닿는다. 앞뒤 높이를 같게 하고 조금 낮춘다 */const ty=this.top[i]-(kind==="mock"&&this.low?.018-.012*(1+Math.cos(this.ang[i]))/2:0),b=this.ang[i],near=this.radius(b,ty)+(kind==="mock"?.0055:.007),t=V(Math.sin(b)*near,ty,Math.cos(b)*near).applyMatrix4(F),low=e.clone().addScaledVector(down,.006*size).addScaledVector(n,.004*size);
         const K=kind==="mock"?7:5;for(let r=0;r<K;r++){const f=r/(K-1),v=low.clone().lerp(t,f),u=v.clone().applyMatrix4(I),rr=Math.hypot(u.x,u.z),need=this.radius(Math.atan2(u.x,u.z),u.y)+(kind==="mock"?.0055:.007);if(rr<need){u.x*=need/rr;u.z*=need/rr;v.copy(u.applyMatrix4(F))}put(r,i,v)}
         const inn=V(Math.sin(b)*(near-.004),ty-.001,Math.cos(b)*(near-.004)).applyMatrix4(F);if(kind==="mock"){put(7,i,inn);put(8,i,V(Math.sin(b)*(near-.0045),ty-.014,Math.cos(b)*(near-.0045)).applyMatrix4(F))}
         else{put(5,i,inn);const z=Z[i];
