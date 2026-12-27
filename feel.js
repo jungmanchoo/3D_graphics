@@ -3,6 +3,12 @@
 import * as T from "three";
 // 색 띠: 0 흰색, 파랑, 초록, 노랑, 빨강 순서. 옷과 메시 선과 눈금이 같은 띠를 쓴다
 export const RAMP="vec3 ramp(float v){v=clamp(v,0.,1.);vec3 c=mix(vec3(.82),vec3(.1,.42,1.),smoothstep(0.,.12,v));c=mix(c,vec3(.02,.72,.62),smoothstep(.12,.32,v));c=mix(c,vec3(.12,.75,.05),smoothstep(.32,.5,v));c=mix(c,vec3(1.,.72,.01),smoothstep(.5,.72,v));return mix(c,vec3(.9,.02,.01),smoothstep(.72,1.,v));}\n";
+// 여러 개를 함께 켰을 때: 조임 빨강, 늘어남 노랑, 당김 파랑. 한 점에서는 가장 센 것의 색만 보이고 진할수록 세다. 닿음은 흰 점
+export const HUE={press:[.9,.02,.02],stretch:[1,.62,0],pull:[.05,.25,1]};
+const KEYS=["press","stretch","pull","touch"];
+// 켠 것마다 0~1 값을 점마다 네 칸에 넣는다
+function many(q,out,skip){const{n,N,w:W}=q;out.fill(0);KEYS.forEach((key,c)=>{if(!q.kinds?.has(key)||c&&!q.more)return;const o=c-1,m=c?q.more:q.map,k0=c?N*o:0,u=c===0?.01/RANGE.press:c===3?.1:[.2,2][o]/[RANGE.stretch,RANGE.pull][o];for(let k=0;k<N;k++){if(W[k]<=.01)continue;const at=(k0+k)*n,f=W[k]*u;for(let i=0;i<n;i++)out[4*i+c]+=f*m[at+i]}for(let i=0;i<n;i++)out[4*i+c]=c===3?(out[4*i+3]<=5?1:0):Math.min(1,out[4*i+c])*(c===0&&skip?skip(i):1)})}
+const manyOf=g=>g.attributes.many??(g.setAttribute("many",new T.BufferAttribute(new Float32Array(4*g.attributes.position.count),4)),g.attributes.many);
 // 지도마다 가장 진한 색이 뜻하는 값
 export const RANGE={press:.6,stretch:6,pull:150};
 // 계산에 쓴 메시를 옷 위에 그린다: 선은 값의 색으로, 닿는 곳은 점으로
@@ -28,7 +34,7 @@ export class DressFeel{
 }
 export class Feel{
   constructor(buf,A){const n=this.n=new Uint16Array(buf,0,1)[0],P=this.P=A.pants.geometry.attributes.position;if(n!==P.count)throw new Error("압력 지도와 옷의 점 수가 다르다");
-    this.waist=Array.from(new Uint16Array(buf,2,8),v=>v/1000);this.D=new Int16Array(buf,18,3*n);this.map=new Uint8Array(buf,18+6*n,8*n);this.gap=new Uint8Array(buf,18+14*n,n);this.more=buf.byteLength>=18+39*n?new Uint8Array(buf,18+15*n,24*n):null;this.mode="press";read(this,buf,n);this.p0=P.array.slice();this.easy=A.cloth.geometry.attributes.easy;this.easy.array.fill(0);this.u=0;this.steps=0;this.last=null;this.t=9;this.drawn=-1;
+    this.waist=Array.from(new Uint16Array(buf,2,8),v=>v/1000);this.D=new Int16Array(buf,18,3*n);this.map=new Uint8Array(buf,18+6*n,8*n);this.gap=new Uint8Array(buf,18+14*n,n);this.more=buf.byteLength>=18+39*n?new Uint8Array(buf,18+15*n,24*n):null;this.mode="press";read(this,buf,n);this.p0=P.array.slice();this.geo=A.cloth.geometry;this.easy=A.cloth.geometry.attributes.easy;this.easy.array.fill(0);this.u=0;this.steps=0;this.last=null;this.t=9;this.drawn=-1;
     let top=-9;for(let i=0;i<n;i++)top=Math.max(top,this.p0[3*i+1]);this.top=top;let s=0,m=0;for(let i=0;i<n;i++)if(this.p0[3*i+1]>top-.022){s+=this.D[3*i+1];m++}this.down=-s/m/1e4;
     // 허리 둘레의 몸 점: 살이 올라오는 곳
     const B=this.B=A.body.geometry.attributes,q=B.position;this.b0=q.array.slice();this.n0=B.normal.array.slice();this.ids=[];for(let i=0;i<q.count;i++)if(Math.abs(q.getX(i))<.22&&Math.abs(q.getY(i)-top)<.14)this.ids.push(i);this.h=-1}
@@ -42,7 +48,7 @@ export class Feel{
     const u=this.down>.015?this.u:1;if(Math.abs(u-this.drawn)>1e-3){this.drawn=u;const a=this.P.array,o=this.p0,D=this.D;for(let i=0;i<this.n;i++){const g=u*1e-4*sm(o[3*i+1],.12,.45);for(let c=0;c<3;c++)a[3*i+c]=o[3*i+c]+g*D[3*i+c]}this.P.needsUpdate=true}
     this.paint();this.flesh(u)}
   // 점마다 0~1 값을 넣는다. 색은 그리는 순간 RAMP 가 정한다
-  paint(){const a=this.easy.array,n=this.n,W=this.w,o=this.more?{stretch:0,pull:1,touch:2}[this.mode]:undefined;if(this.over){this.over.dots.visible=false;this.over.lines.visible=o!==2}
+  paint(){if(!this.mode){this.easy.array.fill(0);this.easy.needsUpdate=true;if(this.over)this.over.lines.visible=this.over.dots.visible=false;return}/* 색을 끈 상태 */if(this.mode==="many"){const t=manyOf(this.geo);many(this,t.array,i=>sm(this.p0[3*i+1],.12,.3));t.needsUpdate=true;if(this.over)this.over.lines.visible=this.over.dots.visible=false;return}const a=this.easy.array,n=this.n,W=this.w,o=this.more?{stretch:0,pull:1,touch:2}[this.mode]:undefined;if(this.over){this.over.dots.visible=false;this.over.lines.visible=o!==2}
     if(o!==undefined){const u=[.2,2,.1][o],top=[RANGE.stretch,RANGE.pull][o];for(let i=0;i<n;i++){let p=0;for(let k=0;k<this.N;k++)if(W[k]>.01)p+=W[k]*this.more[(this.N*o+k)*n+i];p*=u;a[i]=o===2?(p<=5?1:0):Math.min(1,p/top)}this.easy.needsUpdate=true;return}
     for(let i=0;i<n;i++){let p=0;for(let k=0;k<this.N;k++)if(W[k]>.01)p+=W[k]*this.map[k*n+i];a[i]=Math.min(1,p/100/RANGE.press)*sm(this.p0[3*i+1],.12,.3)/* 발등에 쌓인 천의 무게는 조임이 아니라서 뺀다 */}this.easy.needsUpdate=true}
   flesh(u){let p=0;for(let k=0;k<this.N;k++)p+=this.w[k]*(this.waist[k]??this.waist[0]);const h=Math.min(.012,Math.max(0,p-.5)*.0095),y=this.top-this.down*u;if(Math.abs(h-this.h)<1e-4&&Math.abs(y-this.y)<1e-3)return;this.h=h;this.y=y;const P=this.B.position.array,N=this.B.normal.array,b=this.b0,m=this.n0;
@@ -65,13 +71,13 @@ class Heat{
     v.fill(0);for(let k=0;k<this.N;k++){if(W[k]<=.01)continue;const q=(k0+k)*n,c=W[k]*u;for(let i=0;i<n;i++)v[i]+=c*m[q+i]}for(let i=0;i<n;i++)v[i]=o===2?(v[i]<=5?1:0):Math.min(1,v[i])}
 }
 export class TopFeel extends Heat{
-  constructor(buf,A){super(buf,A.upper.geometry.attributes.position.count);this.easy=A.upper.geometry.attributes.easy;this.e0=this.easy.array.slice()}
+  constructor(buf,A){super(buf,A.upper.geometry.attributes.position.count);this.geo=A.upper.geometry;this.easy=A.upper.geometry.attributes.easy;this.e0=this.easy.array.slice()}
   // arm: 팔을 앞으로 든 정도 0~1, sit: 앉은 정도 0~1
-  step(dt,arm,sit){const c=v=>Math.min(1,Math.max(0,v)),w=[0,0,0,0,0,0,0,0];w[5]=c(sit);w[1]=c(arm)*(1-w[5]);w[0]=1-w[5]-w[1];this.fill(dt,w);this.easy.array.set(this.v);this.easy.needsUpdate=true}
+  step(dt,arm,sit){const c=v=>Math.min(1,Math.max(0,v)),w=[0,0,0,0,0,0,0,0];w[5]=c(sit);w[1]=c(arm)*(1-w[5]);w[0]=1-w[5]-w[1];this.fill(dt,w);if(this.mode==="many"){const t=manyOf(this.geo);many(this,t.array);t.needsUpdate=true;return}this.easy.array.set(this.v);this.easy.needsUpdate=true}
   off(){this.easy.array.set(this.e0);this.easy.needsUpdate=true}
 }
 export class SkirtFeel extends Heat{
   constructor(buf,K){super(buf,K.n);this.K=K;const g=K.mesh.geometry,N=K.uvOf.length;this.mat=K.mesh.children[0].material;this.pic=this.mat.map;g.setAttribute("color",new T.BufferAttribute(new Float32Array(3*N),3));this.heat=new T.BufferAttribute(new Float32Array(N),1);Object.assign(this.mat,{vertexColors:true,needsUpdate:true});this.over=overlay(g,this.heat,1);K.mesh.add(this.over.lines,this.over.dots)}
-  step(dt,w){this.fill(dt,w);const{uvOf,mesh}=this.K,c=mesh.geometry.attributes.color,a=c.array,h=this.heat.array,t=this.mode==="touch";this.over.dots.visible=false;this.over.lines.visible=!t;for(let i=0;i<uvOf.length;i++){h[i]=this.v[uvOf[i]];const q=t?[.06,.3,1]:ramp(Math.max(.1,h[i])),m=t?(h[i]>.5?.72:0):.85*sm(h[i],.03,.22);for(let k=0;k<3;k++)a[3*i+k]=1+(q[k]-1)*m}c.needsUpdate=this.heat.needsUpdate=true}
+  step(dt,w){this.fill(dt,w);if(this.mode==="many"){const{uvOf,mesh}=this.K,c=mesh.geometry.attributes.color,a=c.array,h=this.heat.array,t=this.multi??=new Float32Array(4*this.n);many(this,t);for(let i=0;i<uvOf.length;i++){const j=4*uvOf[i],b=Math.max(t[j],t[j+1],t[j+2]),q=HUE[t[j]>=b?"press":t[j+1]>=b?"stretch":"pull"],m=.9*sm(b,.03,.35);h[i]=t[j+3];for(let k=0;k<3;k++)a[3*i+k]=1+(q[k]-1)*m}this.over.lines.visible=false;this.over.dots.visible=this.kinds.has("touch");c.needsUpdate=this.heat.needsUpdate=true;return}const{uvOf,mesh}=this.K,c=mesh.geometry.attributes.color,a=c.array,h=this.heat.array,t=this.mode==="touch";this.over.dots.visible=false;this.over.lines.visible=!t;for(let i=0;i<uvOf.length;i++){h[i]=this.v[uvOf[i]];const q=t?[.06,.3,1]:ramp(Math.max(.1,h[i])),m=t?(h[i]>.5?.72:0):.85*sm(h[i],.03,.22);for(let k=0;k<3;k++)a[3*i+k]=1+(q[k]-1)*m}c.needsUpdate=this.heat.needsUpdate=true}
   off(){Object.assign(this.mat,{map:this.pic,vertexColors:false,needsUpdate:true});this.K.mesh.remove(this.over.lines,this.over.dots);this.K.mesh.geometry.deleteAttribute("color")}
 }

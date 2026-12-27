@@ -32,8 +32,10 @@ const T_=(t,b,r,l,c=0,k=0)=>({t,p:[0,-.44,-.40],h:0,c,b,k,r,l,d:[0,1,0]}),kr=[-.
 const talk={foot:.12,loop:6,keys:[T_(0,4,kr,kl),T_(.7,4,kr,kl),T_(1.3,8,[-.20,-.02,.02],kl,3,4),T_(1.8,9,[-.27,.04,.06],kl,5,5),T_(2.3,8,[-.18,.00,.04],kl,2,2),T_(3.0,4,kr,kl),T_(3.8,8,[-.17,-.04,.04],[.17,-.04,.04],0,-4),T_(4.4,8,[-.24,.00,.06],[.24,.00,.06],0,-4),T_(5.2,4,kr,kl),T_(6,4,kr,kl)]};
 // 옆에서 보기: 손을 앞에 모으고 천천히 무게를 옮긴다
 const watch={foot:.13,loop:4,keys:[0,1,2,3,4].map(i=>{const q=[0,1,0,-1,0][i];return{t:i,p:[.018*q,0,0],h:3*q,c:5*q,b:2,k:3*q,r:[-.035,.02,.22],l:[.035,.03,.24],d:[0,1,0]}})};
+// 자유형 팔 동작: 상체를 숙이고 서서 두 팔을 번갈아 앞으로 돌린다. 물 밖에서 몸을 푸는 모습이라 다리는 땅에 붙인다
+const swim={foot:.16,loop:3.2,out:.2,yaw:38,keys:Array.from({length:17},(_,i)=>{const a=i/16*2*Math.PI,arm=(g,q)=>[g*(.19+.05*Math.cos(q)),.40+.50*Math.cos(q),.30+.44*Math.sin(q)];return{t:i*.2,p:[0,-.03,-.10],h:0,c:20*Math.sin(a),b:34,k:0,r:arm(-1,a),l:arm(1,a+Math.PI),d:[0,1,0]}})};
 tennis.yaw=-146;
-export const SPORT={squat,golf,tennis,climb,guest,couple,talk,watch};
+export const SPORT={squat,golf,tennis,climb,swim,guest,couple,talk,watch};
 // 시각 사이를 부드럽게 잇는다. 멈춘 곳을 지나쳐 출렁이지 않는다
 function curve(K,t,get){const n=K.length;if(t>=K[n-1].t)return get(K[n-1]);let i=0;while(i<n-2&&t>=K[i+1].t)i++;const s=q=>q<0||q>n-2?0:(get(K[q+1])-get(K[q]))/(K[q+1].t-K[q].t),m=q=>{const a=s(q-1),b=s(q);return a*b<=0?0:2*a*b/(a+b)},H=K[i+1].t-K[i].t,u=(t-K[i].t)/H,a=get(K[i]),b=get(K[i+1]),u2=u*u,u3=u2*u;return(2*u3-3*u2+1)*a+(u3-2*u2+u)*H*m(i)+(3*u2-2*u3)*b+(u3-u2)*H*m(i+1)}
 const v3=(K,t,k)=>V(...[0,1,2].map(i=>curve(K,t,q=>q[k][i])));

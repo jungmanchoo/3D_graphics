@@ -3,6 +3,7 @@ import * as T from "three";
 export const SCENES={
   tennis:{ko:"테니스장",sky:"#dcecff",ground:"#5f8f7a",sun:"#fff6e0",sunI:3.0,amb:1.6,at:[2.4,4.2,2.6]},
   golf:{ko:"골프장",sky:"#d9ebff",ground:"#6f9a55",sun:"#fff3d6",sunI:3.0,amb:1.6,at:[2.8,3.8,2.4]},
+  pool:{ko:"수영장",sky:"#dff4ff",ground:"#7fc4d6",sun:"#fffaf0",sunI:2.9,amb:1.75,at:[2.2,4.4,2.8]},
   runway:{ko:"런웨이",sky:"#e8ecff",ground:"#3a3c48",sun:"#fff8ee",sunI:2.9,amb:1.15,at:[.6,4.4,3.0]},
   wedding:{ko:"결혼식장",sky:"#fff7ec",ground:"#d9cbb8",sun:"#fff0d8",sunI:2.3,amb:1.8,at:[1.4,4,2.8]},
   climb:{ko:"암벽등반",sky:"#dcebff",ground:"#8a7f70",sun:"#fff2d8",sunI:3.0,amb:1.5,at:[2.4,4.6,3.2]},
@@ -23,6 +24,15 @@ export function makeScene(name){seed=7;const g=new T.Group(),B=(geo,o,x=0,y=0,z=
     B(new T.PlaneGeometry(34,3.2),{map:tex(1024,96,(x,w,h)=>{x.fillStyle="#1e4d3b";x.fillRect(0,0,w,h);x.fillStyle="#0000001c";for(let i=0;i<w;i+=64)x.fillRect(i,0,4,h);x.fillStyle="#ffffff14";x.fillRect(0,0,w,5)})},0,1.6,-19);
     S(box(.7,.08,.6),"#e9e9e4",7.4,1.75,nz);S(box(.7,.7,.06),"#e9e9e4",7.4,2.1,nz-.3);for(const a of[-.3,.3])for(const b of[-.28,.28])S(box(.06,1.75,.06),"#cfd2cf",7.4+a,.87,nz+b);
     trees(Array.from({length:22},(_,i)=>[-22+i*2.1+rnd(),-22-rnd()*3,2.0+rnd()*1.1,"#4b7d49"]));many(new T.SphereGeometry(.033,14,10),"#d6e23a",[[1.1,.033,-.4],[1.28,.033,-.62],[-1.5,.033,-1.5],[2.2,.033,-3]]);shade(.42)}
+  // 실내 수영장: 레인 끝 물가에 서 있고, 뒤로 물과 레인 줄이 뻗는다
+  if(name==="pool"){dome("#e6f1f6","#f3f8fa","#e3ecef",false);const tile=tex(256,256,(x,w,h)=>{x.fillStyle="#dfe6e6";x.fillRect(0,0,w,h);for(let i=0;i<64;i++){x.fillStyle=i%3?"#ffffff30":"#00000008";x.fillRect((i%8)*32+1,(i>>3)*32+1,30,30)}x.strokeStyle="#b9c6c8";x.lineWidth=2;for(let i=0;i<=8;i++){x.beginPath();x.moveTo(i*32,0);x.lineTo(i*32,h);x.moveTo(0,i*32);x.lineTo(w,i*32);x.stroke()}},[16,5]);
+    const deck=B(new T.PlaneGeometry(32,10),{map:tile},0,-.004,4.15);deck.rotation.x=-Math.PI/2;
+    // 물: 바닥 타일과 빛 무늬를 그린 판
+    const wt=tex(1024,1024,(x,w,h)=>{const q=x.createLinearGradient(0,0,0,h);q.addColorStop(0,"#7fd0e4");q.addColorStop(1,"#35a9cc");x.fillStyle=q;x.fillRect(0,0,w,h);x.strokeStyle="#ffffff22";x.lineWidth=1.5;for(let i=0;i<=32;i++){x.beginPath();x.moveTo(i*32,0);x.lineTo(i*32,h);x.moveTo(0,i*32);x.lineTo(w,i*32);x.stroke()}for(let i=0;i<5;i++){x.fillStyle="#1f5f8a99";x.fillRect((i+.5)*w/5-13,0,26,h)}x.lineCap="round";for(let i=0;i<620;i++){const a=rnd()*w,b=rnd()*h,l=16+rnd()*42;x.strokeStyle=i%3?"#ffffff4d":"#ffffff8c";x.lineWidth=1.2+rnd()*2.2;x.beginPath();x.moveTo(a,b);x.quadraticCurveTo(a+l*.5,b+(rnd()-.5)*22,a+l,b+(rnd()-.5)*12);x.stroke()}});const water=B(new T.PlaneGeometry(12.5,25),{map:wt},0,-.14,-13.4);water.rotation.x=-Math.PI/2;
+    S(box(12.9,.2,.34),"#f4f6f6",0,-.1,-.98);S(box(.34,.2,25.3),"#f4f6f6",-6.4,-.1,-13.4);S(box(.34,.2,25.3),"#f4f6f6",6.4,-.1,-13.4);for(const s of[-1,1]){const m=B(new T.PlaneGeometry(10,36),{map:tile},s*11.5,-.004,-13);m.rotation.x=-Math.PI/2}
+    const f=[];for(let i=0;i<6;i++)for(let k=0;k<64;k++)f.push([-6.25+i*2.5,-.1,-1.4-k*.375,1,Math.floor(k/4)%2?"#f7f7f7":i%2?"#1c63b8":"#d63a32"]);const cyl=new T.CylinderGeometry(.07,.07,.3,10);cyl.rotateX(Math.PI/2);many(cyl,"#fff",f);
+    for(let i=0;i<5;i++){const x0=-5+i*2.5;if(i===2)continue;S(box(.62,.5,.62),"#eef2f3",x0,.25,-.6);S(box(.66,.05,.7),"#1c63b8",x0,.52,-.6)}
+    B(new T.PlaneGeometry(36,7.5),{map:tex(2048,420,(x,w,h)=>{x.fillStyle="#eaf1f3";x.fillRect(0,0,w,h);for(let i=0;i<14;i++){const q=x.createLinearGradient(0,20,0,h*.68);q.addColorStop(0,"#bfe2f2");q.addColorStop(1,"#eef8fb");x.fillStyle=q;x.fillRect(i*w/14+8,20,w/14-16,h*.64)}x.fillStyle="#1c63b8";x.fillRect(0,h*.79,w,14)})},0,3.7,-26.6);shade(.34)}
   if(name==="golf"){dome("#4f97dc","#d6e9f6","#a9c79a",true);ground([90,90],tex(512,512,(x,w,h)=>{x.fillStyle="#6da44d";x.fillRect(0,0,w,h);for(let i=0;i<8;i++){x.fillStyle=i%2?"#5f9743":"#78b057";x.fillRect(i*w/8,0,w/8,h)}for(let i=0;i<14000;i++){x.fillStyle=i%2?"#ffffff0d":"#0000000f";x.fillRect(rnd()*w,rnd()*h,2,4)}},[6,6]));
     for(const[x,z,rx,ry,c]of[[-16,-24,14,3.4,"#5b9244"],[12,-28,18,4.2,"#669d4b"],[30,-22,13,3.0,"#578c42"],[-34,-26,14,4.0,"#629948"]]){const m=S(new T.SphereGeometry(1,36,18),c,x,-.6,z);m.scale.set(rx,ry,9)}
     const green=B(new T.CircleGeometry(4.6,48),{color:"#8cc766"},3.2,.004,-14);green.rotation.x=-Math.PI/2;green.scale.y=.7;const sand=B(new T.CircleGeometry(2.1,40),{color:"#eadcb0"},-3.6,.006,-9.5);sand.rotation.x=-Math.PI/2;sand.scale.y=.5;
