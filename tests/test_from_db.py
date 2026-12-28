@@ -1,0 +1,57 @@
+"""DB 줄 -> 3D 입력. DB와 네트워크 없이 돈다."""
+import json, sys
+from pathlib import Path
+import pytest
+from PIL import Image
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import from_db as F
+from preprocess import Reject, read_sizes, read_top_sizes
+
+M = lambda **k: {a: b if isinstance(b, tuple) else (b, False) for a, b in k.items()}
+PANTS = dict(id="p1", name="와이드 팬츠", kind="pants", gender="unisex", fabric="겉감: 면 80%, 폴리에스터 20% / 안감: 폴리에스터 100%", note="",
+             colors=[dict(id="c" * 12, name="블랙")], images=[dict(kind="front", color_id=None, url="/f.jpg")],
+             sizes={"M(30)": M(waist_flat=(40, True), hip_flat=52, length=104, inseam=75, back_rise=40), "L": M(waist_flat=42.5, hip_flat=54, length=105)})
+TOP = dict(PANTS, name="니트", kind="top", sizes={"M": M(length=66, shoulder=50, chest_flat=57.5, sleeve=59)})
+
+
+def test_pants():
+    info, text, notes = F.convert(PANTS); s, _ = read_sizes(text)
+    assert s == {"M-30": dict(waist=40, hip=52, length=104), "L": dict(waist=42.5, hip=54, length=105)}
+    assert info["gender"] == "fm" and info["fabric"] == "cotton" and info["estimated"] == {"M-30": ["허리단면"]}
+    assert any("추정한 치수: 허리단면" in n for n in notes)
+
+
+def test_top():
+    assert read_top_sizes(F.convert(TOP)[1])[0]["M"]["chest"] == 57.5
+
+
+@pytest.mark.parametrize("p, why", [
+    (dict(PANTS, kind="skirt"), "옷 종류"), (dict(PANTS, gender=None), "성별"), (dict(PANTS, sizes={"M": {}}), "치수가 하나도"),
+    (dict(PANTS, sizes={"M": M(waist_flat=40, length=104)}), "엉덩이"), (dict(TOP, sizes={"M": M(length=66, shoulder=50, chest_flat=57, sleeve=24)}), "소매"),
+    (dict(TOP, name="로고 후드 집업"), "후드"), (dict(TOP, name="옥스포드 셔츠"), "셔츠"), (dict(PANTS, sizes={"M 1": M(length=1), "M-1": M(length=1)}), "구분")])
+def test_reject(p, why):
+    with pytest.raises(Reject, match=why): F.convert(p)
+
+
+@pytest.mark.parametrize("name", ["긴팔 티셔츠", "아치 스웻셔츠", "LOGO T-SHIRT", "sweatshirt", "맨투맨"])
+def test_supported_tops(name): F.convert(dict(TOP, name=name))
+
+
+def test_fabric():
+    assert F.shell_fabric("팬츠", "POLYESTER 50%, COTTON 45%, POLYURETHANE 5%") == "poly"
+    assert F.shell_fabric("데님 팬츠", "면 100%") == "denim" and F.shell_fabric("팬츠", "") is None
+
+
+def test_colors():
+    two = dict(PANTS, colors=[dict(id="a" * 12, name="A"), dict(id="b" * 12, name="B")], images=[dict(kind="front", color_id="a" * 12, url="a"), dict(kind="front", color_id=None, url="x")])
+    assert [(n, f) for n, _, f, _ in F.looks(two)] == [("p1_aaaaaaaa", "a"), ("p1_bbbbbbbb", None)]
+    assert F.looks(PANTS) == [("p1", "블랙", "/f.jpg", None)]
+
+
+def test_failed_photo_keeps_old_folder(tmp_path, monkeypatch):
+    import io
+    b = io.BytesIO(); Image.new("RGB", (4, 4)).save(b, "PNG"); monkeypatch.setattr(F, "photo", lambda u: (b.getvalue(), ".png")); log = []
+    assert F.run([PANTS], tmp_path, log.append) == (1, 0) and sorted(p.name for p in (tmp_path / "p1").iterdir()) == ["front.png", "product.json", "size.txt"]
+    def bad(u): raise Reject("사진을 받지 못함")
+    monkeypatch.setattr(F, "photo", bad)
+    assert F.run([dict(PANTS, name="새 이름")], tmp_path, log.append) == (0, 1) and json.loads((tmp_path / "p1/product.json").read_text())["name"] == "와이드 팬츠" and len(list(tmp_path.iterdir())) == 1
