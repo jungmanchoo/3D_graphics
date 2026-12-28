@@ -71,6 +71,14 @@ def test_size_tables():
             read_sizes(bad)
 
 
+def test_odd_sizes_need_review():
+    bad = lambda row, **k: [x for x in read_sizes("사이즈,허리,엉덩이,밑위,총장\n" + row, **k)[1] if "확인 필요" in x]
+    assert not bad("S,38,51,28,104") and not bad("S,38,51,26,104")      # 정상, 딱 25%
+    assert bad("S,38,38,28,104")                                        # 엉덩이가 허리와 같음
+    assert "(S)" in bad("S,38,51,25.9,104\nM,40,53,28,105")[0]          # 밑위가 짧은 사이즈만 적는다
+    assert not bad("120,26,36,15,70", kid=True)                         # 밑위 기준은 성인 바지로 정했으므로 아동은 제외
+
+
 def test_fabric():
     assert read_fabric(dict(name="와이드 데님", material="면 100%"))[0] == "denim" and read_fabric(dict(material="폴리에스터 65"))[0] == "poly"
     assert read_fabric({})[1]
