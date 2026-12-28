@@ -72,12 +72,14 @@ python bench.py --products <상품 폴더들이 있는 폴더> --repeat 3      #
 
 ```
 python from_db.py <상품번호> [<상품번호> ...]                      # 고른 상품만
+python from_db.py --new                                          # 아직 폴더가 없는 새 옷만
 python from_db.py --all                                          # 판매 중인 바지와 상의 전부
 python pipeline.py --store store_db sync --products products_db   # 이어서 3D 만들기
 ```
 
 `.env`에 `DATABASE_URL`(읽기 전용 계정이면 좋다)을 적는다. DB의 사진 주소가 `/photos/...`처럼 앞부분 없이 저장되어 있으면 `PHOTO_BASE=https://주소`도 적는다.
 필수 치수나 앞면 사진이 없는 옷, 아직 만들 수 없는 옷은 건너뛰고 까닭을 알린다. 추정한 치수는 `product.json`의 `estimated`에 남는다. 색이 여럿이면 색마다 폴더를 만든다.
+`--new`는 이미 받은 옷의 치수나 사진이 바뀐 것, 판매가 끝난 것을 모른다. `--all`은 바뀐 내용을 다시 받고, 판매가 끝난 옷의 폴더를 지워 다음 `sync`에서 내려가게 한다. 자주 `--new`, 하루 한 번 `--all`을 권한다.
 `store/`를 같이 쓰면 `products/`의 상품이 내려가므로 저장소를 `store_db`로 나눈다.
 
 ## 상품이 바뀌면

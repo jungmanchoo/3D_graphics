@@ -1,7 +1,8 @@
 """서비스 DB의 상품을 3D 입력 폴더(products_db/)로 바꾼다. DB는 읽기만 한다.
 
   python from_db.py <상품번호> [<상품번호> ...]    고른 상품만
-  python from_db.py --all                         판매 중인 바지와 상의 전부
+  python from_db.py --new                         판매 중인 옷 가운데 아직 폴더가 없는 것만
+  python from_db.py --all                         판매 중인 바지와 상의 전부. 바뀐 치수와 사진도 다시 받고, 판매가 끝난 옷의 폴더는 지운다
   python pipeline.py --store store_db sync --products products_db    이어서 3D 만들기
 
 .env에 적을 값
@@ -135,15 +136,28 @@ def save(folder, info, text, front, back):
         shutil.rmtree(t, ignore_errors=True)
 
 
-def run(products, out, log=print):
-    """(만든 폴더 수, 건너뛴 수)"""
+def prune(products, out, log=print):
+    """판매 목록에 없는 상품의 폴더를 지운다. 다음 sync가 그 옷을 내린다. 상품번호로 된 폴더만 건드린다."""
+    keep = {p["id"]: {x[0] for x in looks(p)} for p in products}; gone = []
+    if not keep: log("판매 중인 옷이 0벌이라 폴더를 지우지 않음: DB를 확인해 주세요"); return 0
+    for f in sorted(out.iterdir()) if out.exists() else []:
+        m = re.fullmatch(r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?:_[0-9a-f]{8})?", f.name)
+        if m and f.is_dir() and f.name not in keep.get(m[1], ()): gone.append(f)
+    for f in gone: shutil.rmtree(f); log(f"지움   {f.name}: 판매 중이 아니거나 없어진 색")
+    return len(gone)
+
+
+def run(products, out, log=print, new=False):
+    """(만든 폴더 수, 건너뛴 수). new면 이미 있는 폴더는 사진도 받지 않고 그대로 둔다."""
     made = skipped = 0
     for p in products:
+        todo = [x for x in looks(p) if not (new and (out / x[0]).exists())]
+        if not todo: continue
         try:
             info, text, notes = convert(p)
         except Reject as e:
             log(f"건너뜀 {p['id']} {p['name']}: {e}"); skipped += 1; continue
-        for name, color, front, back in looks(p):
+        for name, color, front, back in todo:
             who = f"{name} {p['name']}" + (f" ({color})" if color else "")
             try:
                 if not front: raise Reject("옷만 나온 앞면 사진이 없음")
@@ -156,14 +170,15 @@ def run(products, out, log=print):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("ids", nargs="*", metavar="상품번호"); ap.add_argument("--all", action="store_true", help="판매 중인 바지와 상의 전부"); ap.add_argument("--out", type=Path, default=ROOT / "products_db"); a = ap.parse_args()
-    if bool(a.ids) == a.all: ap.error("상품번호를 적거나 --all을 쓰세요")
+    ap.add_argument("ids", nargs="*", metavar="상품번호"); ap.add_argument("--all", action="store_true", help="판매 중인 바지와 상의 전부. 판매가 끝난 옷의 폴더는 지움"); ap.add_argument("--new", action="store_true", help="아직 폴더가 없는 옷만"); ap.add_argument("--out", type=Path, default=ROOT / "products_db"); a = ap.parse_args()
+    if bool(a.ids) + a.all + a.new != 1: ap.error("상품번호, --new, --all 중 하나만 쓰세요")
     try: ids = [uuid.UUID(i) for i in a.ids]
     except ValueError: ap.error("상품번호는 products.id(UUID)여야 함")
     with connect() as db: products = fetch(db, ids)
     for i in {str(i) for i in ids} - {p["id"] for p in products}: print(f"건너뜀 {i}: DB에 없는 상품")
-    made, skipped = run(products, a.out); print(f"\n만든 폴더 {made}개, 건너뜀 {skipped + len(set(ids)) - (len(products) if ids else 0)}개 -> {a.out}")
-    return 0 if made else 1
+    made, skipped = run(products, a.out, new=a.new); gone = prune(products, a.out) if a.all else 0
+    print(f"\n만든 폴더 {made}개, 건너뜀 {skipped + len(set(ids)) - (len(products) if ids else 0)}개" + (f", 지운 폴더 {gone}개" if a.all else "") + f" -> {a.out}")
+    return 0 if made or a.new else 1                      # 새 옷이 없는 것은 실패가 아니다
 
 
 if __name__ == "__main__":

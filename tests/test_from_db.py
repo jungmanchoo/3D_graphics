@@ -55,3 +55,15 @@ def test_failed_photo_keeps_old_folder(tmp_path, monkeypatch):
     def bad(u): raise Reject("사진을 받지 못함")
     monkeypatch.setattr(F, "photo", bad)
     assert F.run([dict(PANTS, name="새 이름")], tmp_path, log.append) == (0, 1) and json.loads((tmp_path / "p1/product.json").read_text())["name"] == "와이드 팬츠" and len(list(tmp_path.iterdir())) == 1
+
+
+def test_new_and_prune(tmp_path, monkeypatch):
+    import io
+    b = io.BytesIO(); Image.new("RGB", (4, 4)).save(b, "PNG"); got = []; log = []
+    monkeypatch.setattr(F, "photo", lambda u: (got.append(u), (b.getvalue(), ".png"))[1])
+    A, B, C = (f"0000000{n}-0000-7000-8000-000000000000" for n in "123"); P = lambda i, u: dict(PANTS, id=i, images=[dict(kind="front", color_id=None, url=u)])
+    assert F.run([P(A, "a")], tmp_path, log.append, new=True) == (1, 0)
+    assert F.run([P(A, "a"), P(B, "b")], tmp_path, log.append, new=True) == (1, 0) and got == ["a", "b"]      # 있던 옷은 사진도 받지 않는다
+    (tmp_path / C).mkdir(); (tmp_path / f"{A}_aaaaaaaa").mkdir(); (tmp_path / "내가만든옷").mkdir()
+    assert F.prune([], tmp_path, log.append) == 0 and (tmp_path / C).exists()                                # DB가 비어 보이면 아무것도 지우지 않는다
+    assert F.prune([P(A, "a"), P(B, "b")], tmp_path, log.append) == 2 and sorted(x.name for x in tmp_path.iterdir()) == [A, B, "내가만든옷"]
