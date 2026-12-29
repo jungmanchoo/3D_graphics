@@ -93,6 +93,17 @@ def test_waist_only_is_held(shop):
     p = st.product("a"); assert p["state"] == "review" and not p["active"] and "허리만" in p["message"]
 
 
+def test_waist_banding(shop):
+    d, st, body, run, log = shop; info = json.loads((d / "product.json").read_text())
+    def put(w): (d / "product.json").write_text(json.dumps(dict(info, waist_banding=w))); return run()
+    (d / "size.txt").write_text(HEAD + S.replace("38", "29", 1) + M.replace("40.5", "30")); r = put("없음")
+    assert r["built"] == 2 and st.product("a")["state"] == "review"            # 고무줄이 없으면 전처럼 확인 필요
+    r = put("일부"); assert r["built"] == 0 and st.product("a")["state"] == "review"          # 일부만 고무줄이면 아직 고무줄 없이 만든다
+    r = put("전체"); assert r["built"] == 2 and st.product("a")["state"] == "active" and "허리 고무줄" in log[-2]
+    assert abs(P.get(st, "a", "M", body)["fit"]["waist"]["garment"] - 60) < .11      # 핏에는 늘어나기 전 치수를 적는다
+    put("모름"); assert st.product("a")["state"] == "failed"
+
+
 def test_fabric():
     assert read_fabric(dict(name="와이드 데님", material="면 100%"))[0] == "denim" and read_fabric(dict(material="폴리에스터 65"))[0] == "poly"
     assert read_fabric({})[1]

@@ -29,6 +29,11 @@ def test_pants():
     assert any("추정한 치수: 허리단면" in n for n in notes)
 
 
+def test_waist_banding():
+    assert F.convert(dict(PANTS, waist_banding="전체"))[0]["waist_banding"] == "전체"
+    assert all("waist_banding" not in F.convert(p)[0] for p in (PANTS, dict(PANTS, waist_banding=None), dict(TOP, waist_banding="전체")))
+
+
 def test_top():
     assert read_top_sizes(F.convert(TOP)[1])[0]["M"]["chest"] == 57.5
 

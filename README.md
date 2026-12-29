@@ -63,7 +63,7 @@ python bench.py --products <상품 폴더들이 있는 폴더> --repeat 3      #
 | `fabric.png` | 원단 확대 사진(상의, 선택). 결을 3D 표면에 반영한다. |
 | `product.json` | `{"name": "와이드 데님", "gender": "f", "material": "면 100%"}` |
 
-`gender`는 `f`, `m`, `fm`(공용), `k`(아동). `max_stretch_pct`, `note`, `fabric`(denim/cotton/poly)은 선택이다.
+`gender`는 `f`, `m`, `fm`(공용), `k`(아동). `max_stretch_pct`, `note`, `fabric`(denim/cotton/poly), `waist_banding`(허리 고무줄: 전체/일부/없음)은 선택이다. `전체`이면 허리를 몸에 맞춰 늘려 만들고, `일부`는 아직 고무줄 없이 만든다.
 허리·엉덩이·총장 실측은 반드시 있어야 한다. 밑위·허벅지·밑단은 없으면 사진 비율로 추정하고 기록에 남긴다.
 
 ## 서비스 DB에서 상품 가져오기
