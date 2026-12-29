@@ -93,6 +93,38 @@ def test_waist_only_is_held(shop):
     p = st.product("a"); assert p["state"] == "review" and not p["active"] and "허리만" in p["message"]
 
 
+def test_top_too_small_or_wrong(tmp_path, monkeypatch):
+    import top_pipeline
+    def why(garment, body, stretch=0, **err):
+        e = dict(length=0, chest=0, sleeve=0) | err
+        monkeypatch.setattr(top_pipeline, "process", lambda *a: dict(size_error_cm=e, max_size_error_cm=max(map(abs, e.values())), fit=dict(chest=(garment, body)), notes=[]))
+        with pytest.raises(ValueError) as x: P.make_top(tmp_path, dict(photo="p", sizes=dict(S={}), stretch=stretch, fabric="cotton"), "S", {}, "k")
+        return str(x.value)
+    monkeypatch.setattr(P, "dressed", lambda *a: None)
+    assert why(98, 102.2, chest=2.58) == f"{P.SMALL}: 가슴 4.2cm 부족"
+    assert why(105, 102.2, chest=2.58).startswith("치수 오차")                 # 몸보다 큰데 틀림
+    assert why(98, 102.2, chest=2.58, sleeve=1).startswith("치수 오차")        # 다른 치수도 틀림
+    assert why(98, 102.2, chest=-2.58).startswith("치수 오차")                 # 작게 만들어짐
+    assert why(98, 102.2, stretch=10, chest=2.58).startswith("치수 오차")      # 늘어나면 맞는 옷
+
+
+def test_only_small_sizes_are_left_out(shop, monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    d, st, body, run, log = shop; monkeypatch.setattr(P, "ProcessPoolExecutor", ThreadPoolExecutor); err = {"S": f"{P.SMALL}: 가슴 4.2cm 부족"}      # 가짜 3D가 통하도록 같은 프로세스에서 돈다
+    def fake(job):
+        store, data, size, b, key = job
+        if size in err: return key, err[size]
+        A = Path(store) / "assets"; (A / f"{key}.glb").write_bytes(b""); (A / f"{key}.json").write_text(json.dumps(dict(fit=dict(waist=dict(ease=1), hip=dict(ease=1)), fabric="cotton", reason="", notes=[]))); return key, None
+    monkeypatch.setattr(P, "make_asset", fake); run(); p = st.product("a"); x = st.data("a", p["active"])
+    assert p["state"] == "active" and list(x["assets"]) == ["f/M"] and "뺌 f/S" in log[-2]
+    with pytest.raises(ValueError, match="몸보다 작아"): P.get(st, "a", "S", body)
+    assert P.demo(st, [body], tmp_path / "out")[0]["by"] == {"f": ["M"]}
+    def again(**e): err.clear(); err.update(e); (d / "size.txt").write_text((d / "size.txt").read_text() + "\n"); [f.unlink() for f in (st.path / "assets").iterdir()]; run(); return st.product("a")
+    p = again(S=err["S"], M="치수 오차 2cm"); assert p["state"] == "failed" and "치수 오차" in p["message"] and p["active"] == 1    # 다른 실패가 섞이면 전처럼 보류
+    p = again(S=f"{P.SMALL}: 1", M=f"{P.SMALL}: 1"); assert p["state"] == "failed"                                            # 모두 작으면 공개할 것이 없음
+    p = again(); assert p["state"] == "active" and p["active"] == 2 and "small" not in st.data("a", 2)                        # 만들 수 있게 되면 다시 들어간다
+
+
 def test_fabric():
     assert read_fabric(dict(name="와이드 데님", material="면 100%"))[0] == "denim" and read_fabric(dict(material="폴리에스터 65"))[0] == "poly"
     assert read_fabric({})[1]
