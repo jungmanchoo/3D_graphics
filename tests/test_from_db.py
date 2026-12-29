@@ -14,6 +14,14 @@ PANTS = dict(id="p1", name="와이드 팬츠", kind="pants", gender="unisex", fa
 TOP = dict(PANTS, name="니트", kind="top", sizes={"M": M(length=66, shoulder=50, chest_flat=57.5, sleeve=59)})
 
 
+@pytest.mark.parametrize("text, want", [
+    ("DATABASE_URL=\nPHOTO_BASE=https://x\n", ""), ("DATABASE_URL=  \r\nPHOTO_BASE=https://x\r\n", ""),      # 비워 두면 다음 줄을 읽지 않는다
+    ("DATABASE_URL = 'pg://a' \nPHOTO_BASE=https://x\n", "pg://a"), ("PHOTO_BASE=https://x\n", "")])
+def test_setting(tmp_path, monkeypatch, text, want):
+    monkeypatch.delenv("DATABASE_URL", raising=False); monkeypatch.setattr(F, "ROOT", tmp_path); (tmp_path / ".env").write_bytes(text.encode())
+    assert F.setting("DATABASE_URL") == want
+
+
 def test_pants():
     info, text, notes = F.convert(PANTS); s, _ = read_sizes(text)
     assert s == {"M-30": dict(waist=40, hip=52, length=104), "L": dict(waist=42.5, hip=54, length=105)}

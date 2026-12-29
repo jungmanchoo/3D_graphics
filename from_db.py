@@ -30,7 +30,7 @@ EXT = dict(JPEG=".jpg", PNG=".png", WEBP=".webp")
 def setting(name):
     """환경 변수, 없으면 .env에서 읽는다."""
     if os.environ.get(name): return os.environ[name]
-    f = ROOT / ".env"; m = re.search(rf"^\s*{name}\s*=\s*(.*?)\s*$", f.read_text(encoding="utf-8"), re.M) if f.exists() else None
+    f = ROOT / ".env"; m = re.search(rf"^\s*{name}\s*=[ \t]*(.*?)\s*$", f.read_text(encoding="utf-8"), re.M) if f.exists() else None
     return m[1].strip("\"'") if m else ""
 
 
