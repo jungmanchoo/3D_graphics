@@ -82,6 +82,7 @@ def body_glb(b):
 def asset_key(data, size, body):
     """3D 결과를 바꾸는 입력만 모은 지문. 이름·설명·가격이 바뀌어도 그대로다."""
     k = [data["photo_sha"], json.dumps(data["sizes"][size], sort_keys=True), data["fabric"], data["stretch"], body["sha"], file_sha(ROOT / "pants_pipeline.py")]
+    if data.get("band"): k.append("band")                 # 고무줄이 아닌 옷의 지문은 그대로 둔다
     if data.get("kind") == "top":
         k += [file_sha(ROOT / "top_pipeline.py"), data.get("closeup_sha"), data.get("closeup_cm"), folder_sha(under(body))]
     return sha(*k)
@@ -123,7 +124,7 @@ def make_asset(job):
             make_top(store, data, size, body, key); return key, None
         from pants_pipeline import process
         with tempfile.TemporaryDirectory(dir=store) as t:
-            row = dict(sku=key, image=str(Path(store) / data["photo"]), fabric=data["fabric"], max_stretch_pct="" if data["stretch"] is None else data["stretch"],
+            row = dict(sku=key, image=str(Path(store) / data["photo"]), fabric=data["fabric"], max_stretch_pct="" if data["stretch"] is None else data["stretch"], band=data.get("band"),
                        **{k + "_cm": round(x, 2) for k, x in data["sizes"][size].items()})
             r = process(row, SimpleNamespace(csv=ROOT / "x", out=Path(t), body="Anny_Body", pants="pants_clean"), Path(body["glb"]))
             if r["max_size_error_cm"] > .5:
@@ -152,7 +153,7 @@ def describe(old, new):
     for s in b:
         d = [f"{KO[k]} {a[s].get(k, '-')}→{b[s].get(k, '-')}" for k in KO if s in a and a[s].get(k) != b[s].get(k)]
         c += [f"{s} 치수({', '.join(d)})"] if d else []
-    c += [n for k, n in (("fabric", "소재"), ("stretch", "신축성"), ("gender", "성별"), ("name", "상품명"), ("note", "설명"), ("material", "소재 표기"), ("closeup_sha", "원단 확대 사진")) if old.get(k) != new.get(k)]
+    c += [n for k, n in (("fabric", "소재"), ("stretch", "신축성"), ("band", "허리 고무줄"), ("gender", "성별"), ("name", "상품명"), ("note", "설명"), ("material", "소재 표기"), ("closeup_sha", "원단 확대 사진")) if old.get(k) != new.get(k)]
     return ", ".join(c) or "처리 방식(코드·체형)"
 
 
@@ -200,7 +201,7 @@ def sync(st, folder, bodies, jobs=2, log=print):
         fits = {}
         for k, key in d["assets"].items():
             m = json.loads((st.path / "assets" / f"{key}.json").read_text(encoding="utf-8")); d["notes"] += m["notes"]; fits.setdefault(k.split("/", 1)[0], []).append(m["fit"])
-        if d.get("kind") != "top" and d["gender"] != "k":  # 아동 바지는 고무줄 허리가 많고 기준을 재 보지 않아 뺀다
+        if d.get("kind") != "top" and d["gender"] != "k" and not d.get("band"):  # 고무줄 허리는 늘어나기 전 치수가 몸보다 작은 것이 정상이다. 아동 바지는 고무줄 허리가 많고 기준을 재 보지 않아 뺀다
             d["notes"] += [x for b, f in fits.items() if (x := waist_only(f, B[b].get("label", b)))]
         d["notes"] = list(dict.fromkeys(d["notes"])); vs = st.versions(i); prev = json.loads(vs[-1]["data"]) if vs else None
         if prev == d:                                     # 파일만 다시 저장됐거나 판매가 재개됨. 되돌리기(rollback)한 버전도 그대로 둔다

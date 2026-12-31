@@ -50,10 +50,11 @@ def connect():
 
 
 def fetch(db, ids=None):
-    """상품마다 dict(id, name, kind, gender, fabric, note, colors, images, sizes). ids가 없으면 판매 중인 바지와 상의 전부."""
+    """상품마다 dict(id, name, kind, gender, fabric, note, waist_banding, colors, images, sizes). ids가 없으면 판매 중인 바지와 상의 전부.
+    waist_banding(허리 고무줄: 전체/일부/없음) 열이 아직 없는 DB에서는 None이다."""
     where = "id = any(%s)" if ids else "status = 'selling' and kind in ('pants', 'top')"
     P = {p["id"]: dict(p, colors=[], images=[], sizes={}) for p in db.execute(
-        f"select id::text, name, kind::text, gender::text, fabric, note from products where {where} order by id", [ids] if ids else None)}
+        f"select id::text, name, kind::text, gender::text, fabric, note, to_jsonb(products)->>'waist_banding' waist_banding from products where {where} order by id", [ids] if ids else None)}
     for c in db.execute("select id::text, product_id::text pid, name from product_colors where product_id = any(%s::uuid[]) order by sort_order, id", [list(P)]):
         P[c["pid"]]["colors"].append(c)
     for i in db.execute("select product_id::text pid, color_id::text, kind::text, url from product_images where product_id = any(%s::uuid[]) order by sort_order, id", [list(P)]):
@@ -94,6 +95,7 @@ def convert(p):
     guess = {z: g for z, g in guess.items() if g}
     if guess: notes.append("추정한 치수: " + "·".join(dict.fromkeys(x for g in guess.values() for x in g)))
     info = dict(name=p["name"], category=kind, gender=GENDER[p["gender"]], material=p["fabric"], note=p["note"], source_id=p["id"], estimated=guess)
+    if kind == "pants" and p.get("waist_banding"): info["waist_banding"] = p["waist_banding"]
     if f := shell_fabric(p["name"], p["fabric"]): info["fabric"] = f
     return info, text, notes
 

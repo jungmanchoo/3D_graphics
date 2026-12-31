@@ -284,6 +284,8 @@ def prepare(folder, out):
         raise Reject("사진 1장 또는 front.jpg/back.jpg가 필요함")
     fabric, n2 = read_fabric(info); cloth, n3 = read_cloth(info, fabric); n2 = n2 + n3; out = Path(out); out.mkdir(parents=True, exist_ok=True)
     image = out / f"{folder.name}.png"; notes += n2 + prepare_photo(files, image, top)
-    st = info.get("max_stretch_pct")
-    return dict(id=folder.name, name=info.get("name") or folder.name, gender=g, sizes=sizes, fabric=fabric, cloth=cloth, stretch=st, kind="top" if top else "pants", closeup=str(close.resolve()) if close else None, closeup_cm=float(info.get("fabric_cm", 8)),
+    st = info.get("max_stretch_pct"); w = None if top else info.get("waist_banding") or None
+    if w not in (None, "전체", "일부", "없음"): raise Reject(f"waist_banding은 전체, 일부, 없음 중 하나여야 함: {w}")
+    if w == "일부": notes.append("허리 일부만 고무줄: 늘어나는 정도를 몰라 고무줄 없이 계산")
+    return dict(**({"band": True} if w == "전체" else {}), id=folder.name, name=info.get("name") or folder.name, gender=g, sizes=sizes, fabric=fabric, cloth=cloth, stretch=st, kind="top" if top else "pants", closeup=str(close.resolve()) if close else None, closeup_cm=float(info.get("fabric_cm", 8)),
                 material=info.get("material", ""), note=info.get("note", ""), image=str(image.resolve()), notes=notes)
