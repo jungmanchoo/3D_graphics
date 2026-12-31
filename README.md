@@ -11,7 +11,7 @@
 | 실시간 움직임, 화면 | `engine/`, `webcam_tryon.html` |
 | 몸 | `bodies/`, 체형 10종은 `bodies/types/` |
 
-앞을 연 재킷과 후드는 아직 만들 수 없다.
+상의(반팔, 민소매, 셔츠, 앞을 연 재킷), 바지(반바지), 치마를 만든다. 모자, 가는 어깨끈, 어깨 트임, 원피스, 패딩은 아직 만들 수 없다.
 
 아래는 본체를 쓰는 방법이다.
 
@@ -63,8 +63,26 @@ python bench.py --products <상품 폴더들이 있는 폴더> --repeat 3      #
 | `fabric.png` | 원단 확대 사진(상의, 선택). 결을 3D 표면에 반영한다. |
 | `product.json` | `{"name": "와이드 데님", "gender": "f", "material": "면 100%"}` |
 
-`gender`는 `f`, `m`, `fm`(공용), `k`(아동). `max_stretch_pct`, `note`, `fabric`(denim/cotton/poly)은 선택이다.
+`gender`는 `f`, `m`, `fm`(공용), `k`(아동). `max_stretch_pct`, `note`, `fabric`(denim/cotton/poly), `waist_banding`(허리 고무줄: 전체/일부/없음)은 선택이다. `전체`이면 허리를 몸에 맞춰 늘려 만들고, `일부`는 아직 고무줄 없이 만든다.
 허리·엉덩이·총장 실측은 반드시 있어야 한다. 밑위·허벅지·밑단은 없으면 사진 비율로 추정하고 기록에 남긴다.
+
+## 서비스 DB에서 상품 가져오기
+
+손으로 폴더를 만들지 않고, 서비스 DB의 사진과 치수(`garment_measurements`)로 `products_db/`를 채운다. DB는 읽기만 한다.
+
+```
+python from_db.py <상품번호> [<상품번호> ...]                      # 고른 상품만
+python from_db.py --new                                          # 아직 폴더가 없는 새 옷만
+python from_db.py --all                                          # 판매 중인 바지와 상의 전부
+python pipeline.py --store store_db sync --products products_db   # 이어서 3D 만들기
+```
+
+`.env`에 `DATABASE_URL`(읽기 전용 계정이면 좋다)을 적는다. DB의 사진 주소가 `/photos/...`처럼 앞부분 없이 저장되어 있으면 `PHOTO_BASE=https://주소`도 적는다.
+필수 치수나 앞면 사진이 없는 옷, 아직 만들 수 없는 옷은 건너뛰고 까닭을 알린다. 추정한 치수는 `product.json`의 `estimated`에 남는다. 색이 여럿이면 색마다 폴더를 만든다.
+
+상의의 가슴이 몸보다 작아 3D를 만들지 못한 사이즈는 그 체형에서만 빼고 나머지를 공개한다. 다른 까닭으로 한 사이즈라도 실패하면 상품 전체를 보류한다.
+`--new`는 이미 받은 옷의 치수나 사진이 바뀐 것, 판매가 끝난 것을 모른다. `--all`은 바뀐 내용을 다시 받고, 판매가 끝난 옷의 폴더를 지워 다음 `sync`에서 내려가게 한다. 자주 `--new`, 하루 한 번 `--all`을 권한다.
+`store/`를 같이 쓰면 `products/`의 상품이 내려가므로 저장소를 `store_db`로 나눈다.
 
 ## 상품이 바뀌면
 
@@ -78,6 +96,7 @@ python bench.py --products <상품 폴더들이 있는 폴더> --repeat 3      #
 | 이전 내용으로 되돌림 | 저장된 3D 재사용 |
 | 새 입력이 잘못됨 | 이전 버전을 계속 공개하고 `failed`로 표시. `get` 결과의 `outdated`가 `true` |
 | 자동 처리에 자신이 없음 | `review`로 두고 `approve` 전까지 공개하지 않음 |
+| 바지 치수가 의심됨 | 위와 같음. 엉덩이가 허리보다 크지 않음, 밑위가 총장의 25%보다 짧음, 입혀 보니 엉덩이는 맞는데 허리만 모든 사이즈에서 5cm 넘게 부족함 |
 | 폴더가 사라짐 | `inactive`로 내리고 3D와 기록은 보관 |
 
 3D 파일 이름은 사진·치수·소재·체형·코드로 만든 지문이다. 지문이 같으면 다시 만들지 않는다.
@@ -132,8 +151,11 @@ python pipeline.py serve      # http://127.0.0.1:8002/fit?product=regular&size=M
 |---|---|
 | `pipeline.py` | 변경 감지, 버전 저장, 명령 |
 | `preprocess.py` | 사진·치수·소재 전처리 |
+| `from_db.py` | 서비스 DB의 상품을 3D 입력 폴더로 바꾸기 |
 | `pants_pipeline.py` | 2D 사진 → 3D 바지, 뼈대 연결, 치수 검사 |
 | `top_pipeline.py` | 옷본 → 꿰매기 → 중력 계산으로 3D 상의 |
+| `skirt_pipeline.py` | 치마의 무늬 그림과 재단 치수. 화면이 치수대로 재단한다 |
+| `collar.py` | 셔츠와 재킷의 접힌 깃 |
 | `studio.py`, `studio.html` | 데모 서버, 상품 등록 화면 |
 | `shop.html` | 쇼핑몰 화면 |
 | `make_body.py` | 키·체중에 맞는 Anny 체형 |

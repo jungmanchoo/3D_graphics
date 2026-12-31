@@ -14,7 +14,7 @@
 
 저장소(store/): catalog.db = 상품·버전 기록, assets/ = 3D 파일(내용으로 이름 지음), photos/ = 전처리된 사진
 """
-import argparse, csv, hashlib, json, os, shutil, sqlite3, subprocess, sys, tempfile, time, traceback
+import argparse, csv, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, time, traceback
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -82,8 +82,10 @@ def body_glb(b):
 def asset_key(data, size, body):
     """3D 결과를 바꾸는 입력만 모은 지문. 이름·설명·가격이 바뀌어도 그대로다."""
     k = [data["photo_sha"], json.dumps(data["sizes"][size], sort_keys=True), data["fabric"], data["stretch"], body["sha"], file_sha(ROOT / "pants_pipeline.py")]
+    if data.get("band"): k.append("band")                 # 고무줄이 아닌 옷의 지문은 그대로 둔다
     if data.get("kind") == "top":
-        k += [file_sha(ROOT / "top_pipeline.py"), data.get("closeup_sha"), data.get("closeup_cm"), data.get("lace"), folder_sha(under(body))]
+        k += [file_sha(ROOT / "top_pipeline.py"), file_sha(ROOT / "collar.py"), data.get("closeup_sha"), data.get("closeup_cm"), data.get("lace"), folder_sha(under(body))]
+    if data.get("kind") == "skirt": k[-1:] = [file_sha(ROOT / "skirt_pipeline.py")]
     return sha(*k)
 
 
@@ -105,15 +107,29 @@ def dressed(store, body):
     return out
 
 
+SMALL = "몸보다 작아 만들지 못함"                              # 이 말로 시작하는 실패는 그 체형의 그 사이즈만 뺀다. 나머지 실패는 상품 전체를 보류한다
+
+
 def make_top(store, data, size, body, key):
     import top_pipeline
     with tempfile.TemporaryDirectory(dir=store) as t:
         close = data.get("closeup"); g = Path(t) / "g.glb"
         r = top_pipeline.process(Path(store) / data["photo"], data["sizes"][size], dressed(store, body), g, data["stretch"] or 0, Path(store) / close if close else None, data.get("closeup_cm") or 8, bool(data.get("lace")))
+        a, b = r["fit"]["chest"]; e = r["size_error_cm"]
+        # 가슴이 몸보다 작으면 옷이 몸 밖으로 밀려 가슴만 치수보다 커진다. 다른 치수도 틀렸으면 3D가 잘못된 것이다. 몸에 맞춰 늘려 입힌 옷은 여기에 걸리지 않는다
+        if r["max_size_error_cm"] > .5 and e["chest"] > .5 and all(abs(x) <= .5 for k, x in e.items() if k != "chest") and a * (1 + float(data["stretch"] or 0) / 100) < b - .5: raise ValueError(f"{SMALL}: 가슴 {b - a:.1f}cm 부족")
         if r["max_size_error_cm"] > .5: raise ValueError(f"치수 오차 {r['max_size_error_cm']}cm (0.5cm 넘음)")
-        a, b = r["fit"]["chest"]; bad = [n for n in r["notes"] if n.startswith("안 맞음")]
+        bad = [n for n in r["notes"] if n.startswith("안 맞음")]
         meta = dict(fit=dict(chest=dict(garment=a, body=b, ease=round(a - b, 1))), fabric=data["fabric"], size_error_cm=r["max_size_error_cm"], reason="; ".join(bad), notes=[n for n in r["notes"] if n not in bad])
         (Path(t) / "m.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8"); A = Path(store) / "assets"; os.replace(g, A / f"{key}.glb"); os.replace(Path(t) / "m.json", A / f"{key}.json")
+
+def make_skirt(store, data, size, body, key):
+    """치마는 화면에서 재단하므로 GLB 대신 무늬 그림(jpg)과 재단 치수를 남긴다."""
+    import skirt_pipeline
+    A = Path(store) / "assets"; g = A / f"{key}.tmp.jpg"; spec = data["sizes"][size]; c = skirt_pipeline.process(Path(store) / data["photo"], spec, g); f = skirt_pipeline.fit(body["glb"], spec)
+    bad = [f"안 맞음: {k} {q['ease']:.1f}cm" for k, q in (("허리", f["waist"]), ("엉덩이", f["hip"])) if q["ease"] < -.5]
+    (A / f"{key}.tmp.json").write_text(json.dumps(dict(fit=f, fabric=data["fabric"], size_error_cm=0, reason="; ".join(bad), notes=[], cut=c), ensure_ascii=False), encoding="utf-8"); os.replace(g, A / f"{key}.jpg"); os.replace(A / f"{key}.tmp.json", A / f"{key}.json")
+
 
 def make_asset(job):
     """(치수, 사진, 체형) 하나 -> assets/<지문>.glb + .json. 완성된 뒤에만 제 이름을 얻는다."""
@@ -121,9 +137,11 @@ def make_asset(job):
     try:
         if data.get("kind") == "top":
             make_top(store, data, size, body, key); return key, None
+        if data.get("kind") == "skirt":
+            make_skirt(store, data, size, body, key); return key, None
         from pants_pipeline import process
         with tempfile.TemporaryDirectory(dir=store) as t:
-            row = dict(sku=key, image=str(Path(store) / data["photo"]), fabric=data["fabric"], max_stretch_pct="" if data["stretch"] is None else data["stretch"],
+            row = dict(sku=key, image=str(Path(store) / data["photo"]), fabric=data["fabric"], max_stretch_pct="" if data["stretch"] is None else data["stretch"], band=data.get("band"),
                        **{k + "_cm": round(x, 2) for k, x in data["sizes"][size].items()})
             r = process(row, SimpleNamespace(csv=ROOT / "x", out=Path(t), body="Anny_Body", pants="pants_clean"), Path(body["glb"]))
             if r["max_size_error_cm"] > .5:
@@ -152,14 +170,22 @@ def describe(old, new):
     for s in b:
         d = [f"{KO[k]} {a[s].get(k, '-')}→{b[s].get(k, '-')}" for k in KO if s in a and a[s].get(k) != b[s].get(k)]
         c += [f"{s} 치수({', '.join(d)})"] if d else []
-    c += [n for k, n in (("fabric", "소재"), ("stretch", "신축성"), ("gender", "성별"), ("name", "상품명"), ("note", "설명"), ("material", "소재 표기"), ("closeup_sha", "원단 확대 사진")) if old.get(k) != new.get(k)]
+    c += [n for k, n in (("fabric", "소재"), ("stretch", "신축성"), ("band", "허리 고무줄"), ("gender", "성별"), ("name", "상품명"), ("note", "설명"), ("material", "소재 표기"), ("closeup_sha", "원단 확대 사진"), ("small", "몸보다 작은 사이즈")) if old.get(k) != new.get(k)]
     return ", ".join(c) or "처리 방식(코드·체형)"
+
+
+def waist_only(fits, label, limit=5):
+    """입혀 보니 엉덩이는 모든 사이즈에서 맞는데 허리는 모든 사이즈에서 limit cm 넘게 부족하면 까닭을 돌려준다.
+    작은 옷이면 엉덩이도 함께 부족하므로, 허리만 부족하면 치수표나 3D를 의심한다. 5cm는 성인 바지 25벌로 정한 임시 기준이다."""
+    w, h = ([f[k]["ease"] for f in fits] for k in ("waist", "hip"))
+    if len(fits) > 1 and min(h) >= 0 and max(w) < -limit:
+        return f"확인 필요: 엉덩이는 맞는데 허리만 모든 사이즈에서 부족함({label}, 가장 덜 부족한 사이즈도 {-max(w):.1f}cm)"
 
 
 def sync(st, folder, bodies, jobs=2, log=print):
     """products/ 와 저장소를 맞춘다. 바뀐 것만 만들고, 실패하면 공개 중인 버전을 건드리지 않는다."""
     t0 = time.perf_counter(); folders = {p.name: p for p in sorted(Path(folder).iterdir()) if p.is_dir() and not p.name.startswith((".", "_"))}
-    env = sha(*[b["id"] + b["sha"] for b in bodies], file_sha(ROOT / "pants_pipeline.py"), file_sha(ROOT / "top_pipeline.py"), file_sha(ROOT / "preprocess.py")); n = dict(built=0, reused=0, skipped=0); todo = []
+    env = sha(*[b["id"] + b["sha"] for b in bodies], file_sha(ROOT / "pants_pipeline.py"), file_sha(ROOT / "top_pipeline.py"), file_sha(ROOT / "skirt_pipeline.py"), file_sha(ROOT / "preprocess.py"), file_sha(ROOT / "pipeline.py"), file_sha(ROOT / "collar.py")); n = dict(built=0, reused=0, skipped=0); todo = []
     for i, f in folders.items():
         old = st.product(i); s = sha(folder_sha(f), env)
         if old and old["input_sha"] == s and old["state"] != "inactive":
@@ -186,16 +212,21 @@ def sync(st, folder, bodies, jobs=2, log=print):
     with ProcessPoolExecutor(jobs) as ex:
         err = {k: e for k, e in ex.map(make_asset, need.values()) if e}
     for i, s, d in todo:
-        bad = {k: err[key] for k, key in d["assets"].items() if key in err}
-        if bad:                                           # 일부 사이즈만 공개하면 품절처럼 보이므로 통째로 보류
+        bad = {k: err[key] for k, key in d["assets"].items() if key in err}; small = {k: e for k, e in bad.items() if e.startswith(SMALL)}
+        if small and len(small) < len(d["assets"]):       # 몸보다 작은 사이즈는 사이트가 까닭을 보여 주므로 그것만 뺀다
+            d["small"] = small; d["assets"] = {k: v for k, v in d["assets"].items() if k not in small}; bad = {k: e for k, e in bad.items() if k not in small}
+        if bad:                                           # 까닭 없이 일부 사이즈만 공개하면 품절처럼 보이므로 통째로 보류
             k, e = next(iter(bad.items())); fail(st, i, s, f"{k}: {e}", log); continue
-        for key in d["assets"].values():
-            d["notes"] += json.loads((st.path / "assets" / f"{key}.json").read_text(encoding="utf-8"))["notes"]
+        fits = {}
+        for k, key in d["assets"].items():
+            m = json.loads((st.path / "assets" / f"{key}.json").read_text(encoding="utf-8")); d["notes"] += m["notes"]; fits.setdefault(k.split("/", 1)[0], []).append(m["fit"])
+        if d.get("kind", "pants") == "pants" and d["gender"] != "k" and not d.get("band"):  # 고무줄 허리는 늘어나기 전 치수가 몸보다 작은 것이 정상이다. 아동 바지는 고무줄 허리가 많고 기준을 재 보지 않아 뺀다
+            d["notes"] += [x for b, f in fits.items() if (x := waist_only(f, B[b].get("label", b)))]
         d["notes"] = list(dict.fromkeys(d["notes"])); vs = st.versions(i); prev = json.loads(vs[-1]["data"]) if vs else None
         if prev == d:                                     # 파일만 다시 저장됐거나 판매가 재개됨. 되돌리기(rollback)한 버전도 그대로 둔다
             wait = vs[-1]["status"] == "review"; st.set(i, state="review" if wait else "active", message="approve 대기 중" if wait else "", input_sha=s); log(f"{i}: 내용 변화 없음"); continue
         ok = not any("확인 필요" in x for x in d["notes"]); ch = describe(prev, d); v = st.publish(i, d, "ok" if ok else "review", ch, s)
-        log(f"{i}: v{v} {'공개' if ok else '확인 필요 (approve 전까지 공개 안 함)'} - {ch}")
+        log(f"{i}: v{v} {'공개' if ok else '확인 필요 (approve 전까지 공개 안 함)'} - {ch}" + "".join(f"\n  뺌 {k}: {e}" for k, e in d.get("small", {}).items()))
     for r in st.products():                               # 폴더가 사라진 상품: 내리기만 하고 3D와 기록은 남긴다
         if r["id"] not in folders and r["state"] != "inactive":
             st.set(r["id"], state="inactive", message="상품 폴더가 없어짐"); log(f"{r['id']}: 판매 종료로 내림 (기록은 보관)")
@@ -220,6 +251,7 @@ def get(st, i, size, body):
     if body.get("wears", body["id"]) not in d["gender"]:
         raise ValueError(f"이 상품은 {d['gender']} 전용")
     key = asset_key(d, size, body); stored = d["assets"].get(f"{body['id']}/{size}"); A = st.path / "assets"; hit = True
+    if body.get("standard") and (e := d.get("small", {}).get(f"{body['id']}/{size}")): raise ValueError(e)
     if not (A / f"{key}.json").exists():
         if stored and body.get("standard"):               # 코드가 바뀐 뒤 아직 sync 전: 공개된 결과를 쓴다
             key = stored
@@ -246,18 +278,24 @@ def compare(st, product, people, out):
 
 def demo(st, bodies, out):
     """요청이 있을 때만: 공개된 상품을 웹캠 데모가 읽는 폴더로 꺼낸다."""
-    out = Path(out); items, prods = {}, []
+    out = Path(out); items, prods, skirts = {}, [], []
     for b in bodies:
         shutil.rmtree(out / b["id"], ignore_errors=True); (out / b["id"]).mkdir(parents=True)
     for p in st.products():
         if not p["active"] or p["state"] == "inactive":
             continue
         d = st.data(p["id"], p["active"]); dot = lambda x: x if x.endswith(".") else x + "."
-        prods.append(dict(id=p["id"], g="".join(sorted({k.split("/")[0] for k in d["assets"]}, reverse=True)), kind=d.get("kind", "pants"), name=d["name"], sizes=list(d["sizes"]), note=" ".join(dot(x) for x in (d["material"], d["note"], *d["notes"]) if x and not x.startswith(("소매가 ", "밑단 시보리")))))
+        if d.get("kind") == "skirt":                      # 치마는 화면이 치수대로 재단한다. 무늬 그림은 체형과 사이즈가 달라도 같다
+            key = next(iter(d["assets"].values())); (out / "skirt").mkdir(exist_ok=True); shutil.copy(st.path / "assets" / f"{key}.jpg", out / "skirt" / f"{p['id']}.jpg"); cuts = {}
+            for k, key in d["assets"].items():
+                b, z = k.split("/", 1); m = json.loads((st.path / "assets" / f"{key}.json").read_text(encoding="utf-8")); sku = f"{p['id']}_{z}"; items[f"{b}/{sku}"] = dict(sku=sku, fabric=m["fabric"], cloth=d.get("cloth") or None, status="ok", reason=m["reason"], fit=m["fit"])
+                cuts[z] = dict(m["cut"], map=f"skirt/{p['id']}.jpg", plain=not re.search("플리츠|주름|pleat|테니스|tennis", d["name"], re.I), **({"gsm": d["cloth"]["gsm"]} if (d.get("cloth") or {}).get("gsm") else {}))
+            skirts.append(dict(id=p["id"], on=p["id"], name=d["name"], g=sorted({k.split("/")[0] for k in d["assets"]}), sizes=list(d["sizes"]), cut=cuts)); continue
+        prods.append(dict(id=p["id"], g="".join(sorted({k.split("/")[0] for k in d["assets"]}, reverse=True)), kind=d.get("kind", "pants"), name=d["name"], sizes=list(d["sizes"]), by={b["id"]: z for b in bodies if (z := [z for z in d["sizes"] if f"{b['id']}/{z}" in d["assets"]])}, note=" ".join(dot(x) for x in (d["material"], d["note"], *d["notes"]) if x and not x.startswith(("소매가 ", "밑단 시보리")))))
         for k, key in d["assets"].items():
             b, z = k.split("/", 1); m = json.loads((st.path / "assets" / f"{key}.json").read_text(encoding="utf-8")); sku = f"{p['id']}_{z}"
             shutil.copy(st.path / "assets" / f"{key}.glb", out / b / f"{sku}.glb"); items[f"{b}/{sku}"] = dict(sku=sku, fabric=m["fabric"], cloth=d.get("cloth") or None, status="ok", reason=m["reason"], fit=m["fit"])
-    (out / "items.json").write_text(json.dumps(dict(bodies=[[b["id"], b["label"]] for b in bodies], products=prods, items=items), ensure_ascii=False), encoding="utf-8")
+    (out / "items.json").write_text(json.dumps(dict(bodies=[[b["id"], b["label"]] for b in bodies], products=prods, skirts=skirts, items=items), ensure_ascii=False), encoding="utf-8")
     return prods
 
 

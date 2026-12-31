@@ -71,6 +71,71 @@ def test_size_tables():
             read_sizes(bad)
 
 
+def test_odd_sizes_need_review():
+    bad = lambda row, **k: [x for x in read_sizes("사이즈,허리,엉덩이,밑위,총장\n" + row, **k)[1] if "확인 필요" in x]
+    assert not bad("S,38,51,28,104") and not bad("S,38,51,26,104")      # 정상, 딱 25%
+    assert bad("S,38,38,28,104")                                        # 엉덩이가 허리와 같음
+    assert "(S)" in bad("S,38,51,25.9,104\nM,40,53,28,105")[0]          # 밑위가 짧은 사이즈만 적는다
+    assert not bad("120,26,36,15,70", kid=True)                         # 밑위 기준은 성인 바지로 정했으므로 아동은 제외
+
+
+def test_waist_only():
+    fits = lambda *x: [dict(waist=dict(ease=w), hip=dict(ease=h)) for w, h in x]
+    assert "9.0cm" in P.waist_only(fits((-24.7, .4), (-9, 10.4)), "여자")
+    assert not P.waist_only(fits((-10, 2), (3, 14)), "여자")             # 큰 사이즈는 맞음
+    assert not P.waist_only(fits((-30, -12), (-20, -4)), "여자")          # 엉덩이도 작음: 그냥 작은 옷
+    assert not P.waist_only(fits((-14, 6), (-4.1, 17)), "여자")           # 조금만 부족함
+    assert not P.waist_only(fits((-9, 5)), "여자")                        # 한 사이즈로는 알 수 없음
+
+
+def test_waist_only_is_held(shop):
+    d, st, body, run, log = shop; (d / "size.txt").write_text(HEAD + S.replace("38", "29", 1) + M.replace("40.5", "30")); run()
+    p = st.product("a"); assert p["state"] == "review" and not p["active"] and "허리만" in p["message"]
+
+
+def test_waist_banding(shop):
+    d, st, body, run, log = shop; info = json.loads((d / "product.json").read_text())
+    def put(w): (d / "product.json").write_text(json.dumps(dict(info, waist_banding=w))); return run()
+    (d / "size.txt").write_text(HEAD + S.replace("38", "29", 1) + M.replace("40.5", "30")); r = put("없음")
+    assert r["built"] == 2 and st.product("a")["state"] == "review"            # 고무줄이 없으면 전처럼 확인 필요
+    r = put("일부"); assert r["built"] == 0 and st.product("a")["state"] == "review"          # 일부만 고무줄이면 아직 고무줄 없이 만든다
+    r = put("전체"); assert r["built"] == 2 and st.product("a")["state"] == "active" and "허리 고무줄" in log[-2]
+    assert abs(P.get(st, "a", "M", body)["fit"]["waist"]["garment"] - 60) < .11      # 핏에는 늘어나기 전 치수를 적는다
+    put("모름"); assert st.product("a")["state"] == "failed"
+
+
+def test_top_too_small_or_wrong(tmp_path, monkeypatch):
+    import top_pipeline
+    def why(garment, body, stretch=0, **err):
+        e = dict(length=0, chest=0, sleeve=0) | err
+        monkeypatch.setattr(top_pipeline, "process", lambda *a: dict(size_error_cm=e, max_size_error_cm=max(map(abs, e.values())), fit=dict(chest=(garment, body)), notes=[]))
+        with pytest.raises(ValueError) as x: P.make_top(tmp_path, dict(photo="p", sizes=dict(S={}), stretch=stretch, fabric="cotton"), "S", {}, "k")
+        return str(x.value)
+    monkeypatch.setattr(P, "dressed", lambda *a: None)
+    assert why(98, 102.2, chest=2.58) == f"{P.SMALL}: 가슴 4.2cm 부족"
+    assert why(105, 102.2, chest=2.58).startswith("치수 오차")                 # 몸보다 큰데 틀림
+    assert why(98, 102.2, chest=2.58, sleeve=1).startswith("치수 오차")        # 다른 치수도 틀림
+    assert why(98, 102.2, chest=-2.58).startswith("치수 오차")                 # 작게 만들어짐
+    assert why(98, 102.2, stretch=10, chest=2.58).startswith("치수 오차")      # 늘어나면 맞는 옷
+
+
+def test_only_small_sizes_are_left_out(shop, monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    d, st, body, run, log = shop; monkeypatch.setattr(P, "ProcessPoolExecutor", ThreadPoolExecutor); err = {"S": f"{P.SMALL}: 가슴 4.2cm 부족"}      # 가짜 3D가 통하도록 같은 프로세스에서 돈다
+    def fake(job):
+        store, data, size, b, key = job
+        if size in err: return key, err[size]
+        A = Path(store) / "assets"; (A / f"{key}.glb").write_bytes(b""); (A / f"{key}.json").write_text(json.dumps(dict(fit=dict(waist=dict(ease=1), hip=dict(ease=1)), fabric="cotton", reason="", notes=[]))); return key, None
+    monkeypatch.setattr(P, "make_asset", fake); run(); p = st.product("a"); x = st.data("a", p["active"])
+    assert p["state"] == "active" and list(x["assets"]) == ["f/M"] and "뺌 f/S" in log[-2]
+    with pytest.raises(ValueError, match="몸보다 작아"): P.get(st, "a", "S", body)
+    assert P.demo(st, [body], tmp_path / "out")[0]["by"] == {"f": ["M"]}
+    def again(**e): err.clear(); err.update(e); (d / "size.txt").write_text((d / "size.txt").read_text() + "\n"); [f.unlink() for f in (st.path / "assets").iterdir()]; run(); return st.product("a")
+    p = again(S=err["S"], M="치수 오차 2cm"); assert p["state"] == "failed" and "치수 오차" in p["message"] and p["active"] == 1    # 다른 실패가 섞이면 전처럼 보류
+    p = again(S=f"{P.SMALL}: 1", M=f"{P.SMALL}: 1"); assert p["state"] == "failed"                                            # 모두 작으면 공개할 것이 없음
+    p = again(); assert p["state"] == "active" and p["active"] == 2 and "small" not in st.data("a", 2)                        # 만들 수 있게 되면 다시 들어간다
+
+
 def test_fabric():
     assert read_fabric(dict(name="와이드 데님", material="면 100%"))[0] == "denim" and read_fabric(dict(material="폴리에스터 65"))[0] == "poly"
     assert read_fabric({})[1]
@@ -143,3 +208,16 @@ def test_small_knit_stretches_to_body(tmp_path):
     spec = read_top_sizes("사이즈\t총장\t어깨\t가슴\nS\t45\t23\t32\n", False, "슬리브리스 니트")[0]["S"]; tee(False).save(tmp_path / "a.png"); views = T.photo_views(tmp_path / "a.png", spec)
     a, b = T.assemble(spec, views), T.assemble(spec, views, need=lambda d: 21.5); w = lambda A, r: 2 * A["P"][0][r, -1, 0]
     assert a["wide"] == 1 and abs(w(b, 0) - 23) < 1e-6 and abs(w(b, T.RA + 1) - 43) < .1 and b["xs"] == a["xs"] and len(set(a["xs"])) == 3
+
+
+def test_skirt_from_photo(tmp_path):
+    """A라인 윤곽을 네모로 편 그림에 배경이 남지 않고, 표의 단면이 둘레로 바뀐다"""
+    import skirt_pipeline as S
+    from PIL import Image, ImageDraw
+    from preprocess import read_skirt_sizes, Reject
+    z, notes = read_skirt_sizes("사이즈\t허리단면\t엉덩이단면\t밑단단면\t총장\nS\t35\t48\t60\t43\n"); im = Image.new("RGB", (900, 1400), (245, 245, 245)); d = ImageDraw.Draw(im)
+    for y in (60, 740): d.polygon([(280, y), (620, y), (780, y + 560), (450, y + 590), (120, y + 560)], fill=(120, 30, 50))
+    im.save(tmp_path / "a.png"); c = S.process(tmp_path / "a.png", z["S"], tmp_path / "a.jpg"); a = np.asarray(Image.open(tmp_path / "a.jpg")).astype(int)
+    assert not notes and c == dict(length=43, waist=70, hip=96, hem=120) and a.shape == (S.H, 2 * S.W, 3) and np.abs(a - [120, 30, 50]).max() < 12
+    assert "추정" in read_skirt_sizes("사이즈\t허리\t밑단\t총장\nS\t35\t60\t43\n")[1][0]
+    with pytest.raises(Reject): read_skirt_sizes("사이즈\t허리\t엉덩이\nS\t35\t48\n")
