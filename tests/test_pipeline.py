@@ -262,3 +262,12 @@ def test_pleats_match_the_screen(tmp_path):
         for x in (-60, 5, 90): d.line([(450 + x, y + 120), (450 + 2 * x, y + 560)], fill=(60, 25, 30), width=6)      # 사진 속 주름. 간격이 고르지 않다
     im.save(tmp_path / "a.png"); S.process(tmp_path / "a.png", dict(waist=32, hip=45, hem=60, length=41), tmp_path / "a.jpg", True); row = np.asarray(Image.open(tmp_path / "a.jpg").convert("L")).astype(float)[int(.6 * S.H):int(.8 * S.H)].mean(0)
     dark = row < row.mean() - 1.2 * row.std(); at = np.flatnonzero(dark & ~np.r_[False, dark[:-1]]); assert len(at) == S.PLEATS and np.ptp(np.diff(at)) <= 6
+
+
+def test_round_hem_is_straightened():
+    """밑단이 둥글어 옆 모서리에 배경이 비치는 바지: 밑단 줄까지 천으로 찬다."""
+    import pants_pipeline as B
+    h, w = 1000, 600; img = np.full((h, w, 3), 240, np.uint8); mask = np.zeros((h, w), bool); yy, xx = np.mgrid[:h, :w]; legs = ((40, 280), (320, 560))
+    for a, b in legs: mask |= (xx >= a) & (xx < b) & (yy < h - 1 - 40 * np.abs((xx - (a + b) / 2) / ((b - a) / 2)) ** 4)
+    img[mask] = (40, 60, 120); q = dict(img=img, mask=mask, h=h, ed=np.tile([40., 280, 320, 560], (h, 1))); B.level_hem(q)
+    for a, b in legs: assert np.abs(q["img"][h - 3, a + 15:b - 15].astype(int) - (40, 60, 120)).max() < 30
