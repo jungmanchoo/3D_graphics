@@ -167,8 +167,9 @@ def normals(v, f, wv, wf):
     return (n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)).astype(np.float32)
 
 
-def photo_views(path):
-    """상품 사진에서 앞/뒤를 나누고 바지인지 판별한 뒤, 실루엣에서 비율을 잰다."""
+def photo_views(path, crotch=None):
+    """상품 사진에서 앞/뒤를 나누고 바지인지 판별한 뒤, 실루엣에서 비율을 잰다.
+    crotch: 반바지의 밑위/총장. 반바지는 펼쳐 놓으면 두 가랑이가 겹쳐 갈라진 곳이 안 보이므로, 치수표의 밑위로 가랑이 자리를 정한다"""
     im = np.asarray(Image.open(path).convert("RGB")); a = im.astype(int)
     bg = np.median(np.vstack([a[2:8].reshape(-1, 3), a[-8:-2].reshape(-1, 3)]), 0)
     m = ndimage.binary_opening(np.abs(a - bg).max(2) > 28, iterations=2)
@@ -187,14 +188,15 @@ def photo_views(path):
         col = k[:, mid - w // 50:mid + w // 50].mean(1) > .5
         # 가운데가 갈라졌거나(보통), 다리가 붙어 찍혔으면 밑단 가운데가 파여 있는지로 바지 판별
         low = np.where(k.any(0), h - np.argmax(k[::-1], 0), 0); c0, c1 = int(.42 * w), int(.58 * w); notch = c0 + int(np.argmin(low[c0:c1]))
-        split = not col[int(.85 * h):int(.97 * h)].any(); touching = h > 1.6 * w and low[notch] < .985 * h
-        if not (split or touching) or not col[int(.05 * h):int(.25 * h)].all():
+        split = not col[int(.85 * h):int(.97 * h)].any(); touching = (h > 1.6 * w or crotch) and low[notch] < (1.01 if crotch else .985) * h
+        if not (split or touching) or not (col[int(.12 * h):int(.3 * h)].mean() > .9 if crotch else col[int(.05 * h):int(.25 * h)].all()):
             raise ValueError("바지가 아님(다리 갈라짐 없음): 지금은 바지만 처리함")
-        mid = mid if split else notch; cr = int(np.flatnonzero(col).max()) if split else int(.45 * h)
+        mid = mid if split else notch; cr = int(np.flatnonzero(col).max()) if split else int((crotch or .45) * h)
         near = ndimage.distance_transform_edt(~ndimage.binary_erosion(k, iterations=3), return_distances=False, return_indices=True)
         if not split:                                     # 다리 사이로 비친 배경색은 가까운 옷감 색으로 채움
             ok = ndimage.binary_erosion(k, iterations=3); yy, xx = np.mgrid[:h, :w]; lum = np.abs(rgb.astype(int) - bg).max(2)
             zone = (yy > .22 * h) & (np.abs(xx - mid) < .16 * w); typical = np.median(lum[ok]); bad = zone & (lum < .72 * typical)
+            if crotch: bad &= (yy > crotch * h) & (np.abs(xx - mid) < .05 * w) & (lum < .4 * typical)      # 반바지는 가운데 틈만 본다. 물 빠진 청바지의 밝은 앞면과 지퍼를 배경으로 잘못 보지 않게 한다
             ok &= ~ndimage.binary_dilation(bad, iterations=5)
             near = ndimage.distance_transform_edt(~ok, return_distances=False, return_indices=True)
         fill = rgb[near[0], near[1]]
@@ -387,6 +389,7 @@ def clean_edge(rgb):
     if C<18 or np.percentile(d,90)>.35*C: return rgb,0.                     # 무채색이거나 무늬가 있는 옷
     top=np.percentile(c[:,0],98);u=(np.arange(w)/w*4)%1;side=np.minimum(u,1-u)[None]<.3;D=np.hypot(L[...,1]-m[1],L[...,2]-m[2]);bad=(L[...,0]>top+4)|(side&(L[...,0]>m[0]*.45)&((L[...,0]>top+1)|(D>max(np.percentile(d,97)*1.15,6))))|((L[...,0]>m[0]*.8)&(np.hypot(L[...,1],L[...,2])<.5*C))
     dark=(L[...,0]<m[0]*.45).astype(np.uint8);q,lab,st,_=cv2.connectedComponentsWithStats(dark);big=np.isin(lab,[i for i in range(1,q) if st[i,4]>.005*h*w]);bad|=(dark>0)&~big   # 넓은 검은 부분은 옷의 배색이다
+    warm=cv2.dilate(((L[...,2]>m[2]+12)&(m[2]<0)).astype(np.uint8),np.ones((25,25),np.uint8))>0;thin=bad&~(cv2.morphologyEx(bad.astype(np.uint8),cv2.MORPH_OPEN,np.ones((25,25),np.uint8))>0);bad&=~(warm&thin)   # 청바지의 누런 실밥은 옷이다. 지우면 주머니와 지퍼 선이 사라진다
     bad=cv2.morphologyEx(bad.astype(np.uint8),cv2.MORPH_OPEN,np.ones((2,2),np.uint8));bad=cv2.dilate(bad,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(21,21)))>0;bad&=~big
     ok=(~bad)&(L[...,0]>m[0]*.45);k=ok.astype(np.float32)[...,None];P=w//8;pad=lambda a:cv2.copyMakeBorder(a,0,0,P,P,cv2.BORDER_WRAP);x=rgb.astype(np.float32)
     n=np.zeros_like(x);t=np.zeros((h,w,1),np.float32)
@@ -483,7 +486,7 @@ def process(row, a, rig_path):
     spec = {k: float(row[k + "_cm"]) for k in (("hip", *before) if row.get("image") else before) if row.get(k + "_cm")}
     views = None
     if row.get("image"):
-        views, ratio = photo_views(a.csv.parent / row["image"])
+        short = spec.get("length", 104) < 72; views, ratio = photo_views(a.csv.parent / row["image"], float(np.clip(spec.get("rise", 30) / spec["length"], .4, .85)) if short else None)
         if len(views) < 2:
             notes.append("뒷면 사진 없음(앞면으로 대체)")
         if "length" not in spec:

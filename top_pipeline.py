@@ -17,6 +17,8 @@ from pants_pipeline import CM, GLB, cut, flat, normals, weld
 
 RIB = .30                                                 # 밑단 시보리가 늘어나는 한도(가정). 몸판과 소매는 늘리지 않는다
 RA, RB, NC, RS = 16, 30, 40, 40                           # 암홀 위 줄, 아래 줄, 가로 칸, 소매 줄
+OPEN = 7                                                  # 여는 옷을 입힐 때 앞섶을 양쪽으로 벌려 두는 거리(cm). 그 뒤는 중력과 몸이 정한다
+NECK = 6.8                                                # 민소매의 목둘레 반폭이 이보다 좁으면(cm) 목이 들어가지 않는다
 SHORT = 45                                                # 소매가 이보다 짧으면(cm) 짧은 소매로 만든다
 DEBUG = None
 PATTERN = .08       # 이보다 크면 체크나 줄무늬로 본다. 받은 23벌에서 무늬 없는 옷은 .075까지, 체크와 줄무늬는 .087부터였다
@@ -54,6 +56,7 @@ def corners(q, s, T):
 def spread(q, spec):
     """짧은 소매와 민소매 사진: 가운데에서 이어진 폭을 몸통으로 보고, 짧은 소매는 네 귀퉁이를 찾아 둔다"""
     h, w = q["h"], q["w"]; q["arm"] = []
+    if not rows_of(spec) and q["mask"][int(.04 * h):int(.12 * h)].sum(1).mean() < .22 * np.median(q["mask"][int(.4 * h):int(.6 * h)].sum(1)): raise ValueError("어깨가 끈으로 된 옷은 아직 만들 수 없음")
     for s, (O, I, T) in enumerate(q["side"]):
         T[:] = np.where(O > 0, O, np.nan)
         if rows_of(spec):
@@ -112,15 +115,24 @@ def fold(x, lim):
     p = 2 * lim; x = np.mod(x, p); return np.where(x > lim, p - x, x)
 
 
+def vee(q, spec):
+    """여는 옷의 앞섶이 갈라지기 시작하는 깊이(cm). 깃 사이로 보이는 안감은 앞판과 색이 다르므로, 가운데 줄에서 앞판 색이 처음 이어지는 곳을 찾는다"""
+    h, w, m = q["h"], q["w"], int(q["mid"]); lab = cv2.cvtColor(q["img"], cv2.COLOR_RGB2LAB).astype(float); a, b = int(.10 * w), int(.20 * w); side = np.vstack([lab[int(.45 * h):int(.75 * h), x0:x1].reshape(-1, 3) for x0, x1 in ((m + a, m + b), (m - b, m - a))])
+    c = np.median(side, 0); tol = 3 * np.median(np.linalg.norm(side - c, axis=1)) + 8; e = max(2, w // 60); same = np.linalg.norm(np.median(lab[:, m - e:m + e], 1) - c, axis=1) < tol; run = max(3, int(3 * q["long"] / spec["length"]))
+    return max(next((y for y in range(int(.02 * h), int(.55 * h)) if same[y:y + run].mean() > .9), 0) / q["long"] * spec["length"], 6.)
+
+
 # ---------- 옷본 ----------
 def pattern(spec, q):
     L, sh, chest, hem = spec["length"], spec["shoulder"] / 2, spec["chest"] / 2, spec["hem"] / 2
-    nw = spec.get("neck") or float(np.clip(neck_width(q) * spec["length"] / q["long"], .10 * spec["chest"], .17 * spec["chest"])); fd = 1.12 * nw; arm = spec.get("armhole", .40 * spec["chest"]); slope = .28
+    nw = spec.get("neck") or float(np.clip(neck_width(q) * spec["length"] / q["long"], .10 * spec["chest"], .17 * spec["chest"])); nw = nw if rows_of(spec) or spec.get("neck") else float(np.clip(neck_width(q) * spec["length"] / q["long"], NECK, max(sh - 3, NECK)));      # 어깨가 좁은 민소매도 목은 들어가야 한다. 목이 좁으면 어깨끈이 목에 걸려 한쪽으로 흘러내린다
+    fd = 1.12 * nw; arm = spec.get("armhole", .40 * spec["chest"]); slope = .28
     line = lambda x: slope * np.maximum(np.abs(x) - nw, 0); tip = line(sh); pit = tip + arm; out = []
     for front in (1, 0):
         dip = fd if front else .24 * nw
         u = np.linspace(-1, 1, NC + 1); nn = int(round(nw / sh * NC / 2)); m = NC // 2; ux = np.r_[np.linspace(-1, -nw / sh, m - nn + 1)[:-1], np.linspace(-nw / sh, nw / sh, 2 * nn + 1), np.linspace(nw / sh, 1, m - nn + 1)[1:]]
-        x0 = ux * sh; top = np.where(np.abs(x0) < nw - 1e-9, dip * np.sqrt(np.maximum(1 - (np.abs(x0) / nw) ** 2.4, 0)), line(x0)); rows = []
+        x0 = ux * sh; ve = min(vee(q, spec), .8 * pit) if front and spec.get("open") else 0      # 여는 옷의 앞은 둥근 목선 대신 V자로 파인다
+        top = np.where(np.abs(x0) < nw - 1e-9, ve * (1 - np.abs(x0) / nw), line(x0)) if ve else np.where(np.abs(x0) < nw - 1e-9, dip * np.sqrt(np.maximum(1 - (np.abs(x0) / nw) ** 2.4, 0)), line(x0)); rows = []
         for r in range(RA + 1):
             t = r / RA; rows.append(np.c_[ux * (sh + (chest - sh) * t ** 2), top + (pit - top) * t])
         for r in range(1, RB + 1):
@@ -194,7 +206,7 @@ def cloth_patch(views, spec):
 
 def bake(views, spec, S, lace=False):
     """옷본 좌표(cm) 그대로의 무늬 그림. 앞판·뒤판·소매 4장을 한 장에 모은다."""
-    nw_ = pattern(spec, views[0])[1]["nw"]; H = int(np.ceil(max(spec["length"], spec.get("sleeve", 0)) * PX)) + 16; Wb = int(np.ceil(max(spec["chest"], spec["shoulder"]) * PX)) + 24; Ws = int(np.ceil(S.max() * PX)) + 24
+    nw_ = pattern(spec, views[0])[1]["nw"]; H = int(np.ceil(max(spec["length"], spec.get("sleeve", 0)) * PX)) + 16; Wb = int(np.ceil(max(spec["chest"], spec["shoulder"]) * PX)) + 24; Ws = int(np.ceil(S.max() * PX)) + 24 if rows_of(spec) else 0      # 민소매는 소매 자리를 두지 않는다
     n = rows_of(spec); plain = cloth_patch(views, spec) if n == RS else None; plain = plain if plain and plain["score"] > PATTERN else None
     atlas = np.zeros((H, 2 * Wb + 4 * Ws, 3), np.uint8); slot = {}; x0 = 0; xs = [0]
     for f, q in enumerate((views[0], views[-1])):
@@ -265,8 +277,14 @@ def unshade(atlas, xs):
     return np.clip(np.exp(out) - 6, 0, 255).astype(np.uint8)
 
 
-def assemble(spec, views, lace=False):
-    q = views[0]; sc = spec["length"] / q["long"]; P, info = pattern(spec, q); hole = np.linalg.norm(np.diff(P[0][: RA + 1, -1], axis=0), axis=1).sum()
+def assemble(spec, views, lace=False, need=None):
+    """need: 어깨에서 내려온 거리(cm)마다 몸이 필요로 하는 폭. 주면 그보다 좁은 줄을 몸에 닿을 만큼 옆으로 늘린다. 어깨선은 그대로 두고 무늬는 함께 늘어난다"""
+    q = views[0]; sc = spec["length"] / q["long"]; flat_, info = pattern(spec, q); P = [g.copy() for g in flat_]
+    wide = np.ones(RA + RB + 1)
+    if need:
+        k = np.array([need(g[0, 1]) / g[-1, 0] for g in P[0][RA + 1:]]); k = ndimage.uniform_filter1d(np.maximum(k, 1), 5); wide = np.r_[1 + (k[0] - 1) * (np.arange(RA + 1) / RA) ** 2, k]
+        for g in P: g[..., 0] *= wide[:, None]
+    hole = np.linalg.norm(np.diff(P[0][: RA + 1, -1], axis=0), axis=1).sum()
     s_, W, cuff = sleeve(spec, hole, q, sc); atlas, slot = bake(views, spec, W, lace); xs = slot.pop("xs"); AH, AW = atlas.shape[:2]
     V2, UV, F, E, real = [], [], [], {}, []                # 화면용 점은 판마다 따로, 물리용 점은 봉제선에서 공유
     phys = []; pid = {}
@@ -286,9 +304,12 @@ def assemble(spec, views, lace=False):
     def bk(f, r, c):                                      # 어깨선(목 바깥)과 옆선에서 앞뒤가 만난다
         edge = c in (0, NC) and r > RA; sh = r == 0 and (c <= n0 or c >= n1); pit = c in (0, NC) and r == RA
         return ("s", r, c) if edge or sh or pit else ("b", f, r, c)
+    mid, slit = NC // 2, bool(spec.get("open"))
     for f in (0, 1):
-        ox, oy = slot["body", f]; g = P[f]; sx = 1 if f == 0 else -1   # 앞 사진 오른쪽 = 착용자 왼쪽(+x)
-        put(g, np.stack([(ox + sx * g[..., 0] * PX) / AW, (oy + g[..., 1] * PX) / AH], -1), [bk(f, r, c) for r in range(RA + RB + 1) for c in range(NC + 1)], f == 1, RA)
+        ox, oy = slot["body", f]; g, g0 = P[f], flat_[f]; sx = 1 if f == 0 else -1   # 앞 사진 오른쪽 = 착용자 왼쪽(+x)
+        uv = np.stack([(ox + sx * g0[..., 0] * PX) / AW, (oy + g[..., 1] * PX) / AH], -1)
+        for c0, c1 in ((0, mid), (mid, NC)) if slit and f == 0 else ((0, NC),):      # 여는 옷은 앞판이 두 장이다. 가운데 줄의 점을 따로 두어 이어지지 않게 한다. 3은 왼쪽 앞판의 앞섶
+            put(g[:, c0:c1 + 1], uv[:, c0:c1 + 1], [("b", 3, r, c) if slit and f == 0 and c0 == c == mid else bk(f, r, c) for r in range(RA + RB + 1) for c in range(c0, c1 + 1)], f == 1, RA)
     rs = rows_of(spec)
     for side, c in ((0, 0), (1, NC)) if rs else ():       # side 0 = -x 팔
         for f in (0, 1):
@@ -298,7 +319,7 @@ def assemble(spec, views, lace=False):
     keys = np.array([np.mean([l for l, _ in v]) * CM for v in E.values()]); kind = np.array([min(k for _, k in v) for v in E.values()])
     rib = np.zeros(len(pid), bool)
     for k, i in pid.items(): rib[i] = (k[0] in "bs" and P[0][k[-2], 0, 1] > spec["length"] - 6) or (k[0] == "a" and rs == RS and s_[k[2]] > spec["sleeve"] - 6)
-    return dict(rs=rs, xs=xs, real=np.vstack(real), rib=rib, phys=np.array(phys), pat=np.vstack(V2), uv=np.vstack(UV), f=np.vstack(F), e=np.array(list(E)), rest=keys, kind=kind, pid=pid, bk=bk, P=P, info=info, W=W, s=s_, cuff=cuff, hole=hole, atlas=atlas)
+    return dict(wide=float(wide[RA + 1]), rs=rs, slit=slit, xs=xs, real=np.vstack(real), rib=rib, phys=np.array(phys), pat=np.vstack(V2), uv=np.vstack(UV), f=np.vstack(F), e=np.array(list(E)), rest=keys, kind=kind, pid=pid, bk=bk, P=P, info=info, W=W, s=s_, cuff=cuff, hole=hole, atlas=atlas)
 
 
 # ---------- 착장 ----------
@@ -345,15 +366,17 @@ def start(A, bv, head, girth):
     zt = head["neck01"][2]; L = A["P"][0][-1, 0, 1] * CM; low = top - L; need = abs(A["P"][0][-1, 0, 0]) * 2; lo_y = low   # 밑단이 엉덩이보다 좁으면 들어가는 높이까지만 내려온다
     ys = np.arange(head["spine03"][1], low, -.01); wide = [y for y in ys if girth(y) > need * (1 + RIB)]
     if len(wide): lo_y = max(low, wide[0] + .01)
-    squeeze = (top - lo_y - A["info"]["pit"] * CM) / (L - A["info"]["pit"] * CM); A["rib_by"] = float(np.clip((max(girth(y) for y in np.arange(lo_y, lo_y + .06, .01)) + 2) / need, 1, 1 + RIB)); row = {i: k[-2] for k, i in A["pid"].items() if k[0] in "bs" and A["rib"][i]}
+    lo_y = low if A["slit"] else lo_y; squeeze = (top - lo_y - A["info"]["pit"] * CM) / (L - A["info"]["pit"] * CM);      # 앞이 열린 옷은 밑단이 좁아도 끝까지 내려온다
+    A["rib_by"] = float(np.clip((max(girth(y) for y in np.arange(lo_y, lo_y + .06, .01)) + 2) / need, 1, 1 + RIB)); row = {i: k[-2] for k, i in A["pid"].items() if k[0] in "bs" and A["rib"][i]}
+    if A["slit"] or A["wide"] > 1: A["rib_by"] = 1.      # 몸에 맞게 늘려 둔 옷은 밑단을 더 늘리지 않는다
     for j, (a, b) in enumerate(A["e"].tolist()):
         if a in row and b in row: A["rest"][j] *= A["rib_by"] if row[a] == row[b] else 1 + (A["rib_by"] - 1) * .6 * (A["kind"][j] == 1)
     pit = A["info"]["pit"] * CM; rib = L - 6 * CM; squeeze = (top - lo_y - pit - 6 * CM) / (rib - pit)   # 시보리는 접지 않고, 남는 길이는 그 위에서 접힌다
     fy = lambda y: y if y < pit else pit + (min(y, rib) - pit) * squeeze + max(y - rib, 0)
     for key, i in A["pid"].items():
         if key[0] in "bs":
-            f = key[1] if key[0] == "b" else 0; r, c = key[-2:]; p = P[f][r, c] * CM; w = np.abs(P[f][r, -1, 0]) * CM; u = abs(p[0]) / w; k = np.sqrt(max(1 - u ** 4, 0)); down = np.clip(p[1] / .12, 0, 1); z0 = zt * (1 - down) + zc * down
-            z = 0 if key[0] == "s" else (1 if f == 0 else -1) * D * k * np.sqrt(down); x[i] = [p[0] * .9, top - fy(p[1]), z0 + z]
+            f = key[1] % 3 if key[0] == "b" else 0; r, c = key[-2:]; p = P[f][r, c] * CM; w = np.abs(P[f][r, -1, 0]) * CM; u = abs(p[0]) / w; k = np.sqrt(max(1 - u ** 4, 0)); down = np.clip(p[1] / .12, 0, 1); z0 = zt * (1 - down) + zc * down
+            z = 0 if key[0] == "s" else (1 if f == 0 else -1) * D * k * np.sqrt(down); side = 1 if key[1] == 3 or c > NC // 2 else -1; x[i] = [p[0] * .9 + (side * OPEN * CM * (1 - u) * down if A["slit"] and f == 0 and key[0] == "b" else 0), top - fy(p[1]), z0 + z]
     cuffs = []
     for side, sg, L in ((0, -1, ".R"), (1, 1, ".L")) if A["rs"] else ():
         c = 0 if side == 0 else NC; ring = np.array([x[A["pid"][A["bk"](0, k, c)]] for k in range(RA + 1)]); c0 = ring.mean(0)
@@ -481,11 +504,13 @@ def drape(A, bv, bn, x, cuffs, spec=None, steps=170, sweeps=12):
     def hit(gap=.004):
         d, i = tree.query(x, workers=WORKERS); last[0] = i; w = x - bv[i]; g = (w * bn[i]).sum(1); k = (g < gap) & (d < .09) & (d * d - g * g < .025 ** 2);          # 몸 표면 바로 위아래에 있을 때만(손목 끝처럼 표면이 끊긴 곳에서 걸리지 않게)
         x[k] += bn[i[k]] * (gap - g[k])[:, None]; return k
+    strap = np.array([i for k, i in A["pid"].items() if k[0] == "s" and k[1] == 0]) if not A["rs"] else np.array([], int); rest_x = x[strap, 0].copy()      # 민소매의 어깨선. 소매가 잡아 주지 않아 한쪽으로 흘러내리므로, 처음 놓은 자리에서 옆으로 미끄러지지 않게 한다
     for t in range(steps):
         p = x.copy(); v[:, 1] -= 9.8 * h * .2; v *= .93 if t < steps * .7 else .8; x += v * h; k = np.zeros(n, bool)
         for _ in range(3):
             solve(sweeps // 3)
             for i, to in hold: x[i] += to.mean(0) - x[i].mean(0)
+            if len(strap): x[strap, 0] = rest_x
             c = hit(); x[c] -= .5 * (x[c] - p[c] - ((x[c] - p[c]) * NRM(c)).sum(1)[:, None] * NRM(c)); k |= c
         v = (x - p) / h; v[k] *= .55; sp = np.linalg.norm(v, axis=1); v *= np.minimum(1, 1.5 / np.maximum(sp, 1e-9))[:, None]
     # 마무리: 잰 치수와 실측의 차이를 그 부위 실 길이에 되먹여, 0.05cm 안으로 맞을 때까지
@@ -521,7 +546,7 @@ KO = dict(length="총장", shoulder="어깨", chest="가슴", sleeve="소매", h
 
 def measure(A, x):
     """완성된 3D에서 실측 부위를 다시 잰다(cm)."""
-    i = A["pid"]; bk = A["bk"]; ln = lambda k: np.linalg.norm(np.diff(x[[i[q] for q in k]], axis=0), axis=1).sum() / CM; n1 = NC // 2 + A["info"]["nn"]; R = RA + RB; ring = lambda r: (ln([bk(0, r, c) for c in range(NC + 1)]) + ln([bk(1, r, c) for c in range(NC + 1)])) / 2
+    i = A["pid"]; bk = A["bk"]; ln = lambda k: np.linalg.norm(np.diff(x[[i[q] for q in k]], axis=0), axis=1).sum() / CM; n1 = NC // 2 + A["info"]["nn"]; R = RA + RB; m = NC // 2; front = lambda r: ln([bk(0, r, c) for c in range(m + 1)]) + ln([("b", 3, r, m)] + [bk(0, r, c) for c in range(m + 1, NC + 1)]) if A["slit"] else ln([bk(0, r, c) for c in range(NC + 1)]); ring = lambda r: (front(r) + ln([bk(1, r, c) for c in range(NC + 1)])) / 2
     arm = [ln([bk(0, 0, c)] + [("a", s, r, 0) for r in range(1, A["rs"] + 1)]) for s, c in ((0, 0), (1, NC))]
     return dict(length=ln([bk(1, r, n1) for r in range(R + 1)]), chest=ring(RA + 1), hem=ring(R), **(dict(sleeve=float(np.mean(arm))) if A["rs"] else {}))
 
@@ -535,14 +560,20 @@ def process(image, spec, base, out, stretch=0, fabric=None, fabric_cm=8., lace=F
     t0 = time.perf_counter(); g = GLB(base); b = g.prim("Anny_Body"); at = b["attributes"]; bv = g.get(at["POSITION"]).astype(float); bf = g.get(b["indices"]).reshape(-1, 3).astype(int); bn = normals(bv, bf, bv, bf).astype(float)
     J, W = g.get(at["JOINTS_0"]), g.get(at["WEIGHTS_0"]).astype(float); sk = g.j["skins"][0]; names = [g.j["nodes"][i]["name"] for i in sk["joints"]]; head = dict(zip(names, -g.get(sk["inverseBindMatrices"]).reshape(-1, 4, 4)[:, 3, :3].astype(float)))
     pp = g.prim("pants_clean"); pv = g.get(pp["attributes"]["POSITION"]).astype(float); pf = g.get(pp["indices"]).reshape(-1, 3).astype(int); pn = normals(pv, pf, *weld(pv, pf)).astype(float); pn *= out_sign(pv, pn)
-    views = photo_views(image, spec); A = assemble(spec, views, lace); aw = (W * np.array([any(t in n for t in ("shoulder", "arm", "wrist", "finger", "metacarpal")) for n in names])[J]).sum(1) < .35; tb = bf[aw[bf].all(1)]
-    girth = lambda y: flat(np.vstack([cut(bv, tb, y), cut(pv, pf, y)]))
-    x, cuffs = start(A, bv, head, girth); hand = (W * np.array([any(t in n for t in ("wrist", "finger", "metacarpal")) for n in names])[J]).sum(1) > .5; see = ~(aw & (bv[:, 1] < pv[:, 1].max() - .004)) & ~hand; x = drape(A, *map(np.vstack, zip(dense_surface(bv, bn, bf[see[bf].all(1)]), dense_surface(pv, pn, pf))), x, cuffs, spec)   # 바지에 가려진 몸은 빼서 상의가 바지 안으로 들어가지 않게
-    if DEBUG is not None: DEBUG.update(A=A, x=x)
-    got = measure(A, x); err = {k: round(float(got[k] - spec[k]), 2) for k in got if k != "hem"}; notes = ["목둘레·소매통·어깨 기울기는 치수표에 없어 추정"]
     # 몸과 비교 (팔 제외 몸통 가슴둘레의 절반)
     arm = np.array([any(t in n for t in ("shoulder", "arm", "wrist", "finger", "metacarpal")) for n in names]); trunk = (W * arm[J]).sum(1) < .35; tf = bf[trunk[bf].all(1)]
-    body = max(flat(cut(bv, tf, y)) for y in np.linspace(head["spine01"][1] - .06, head["spine01"][1] + .02, 6)); fit = dict(chest=(round(2 * spec["chest"], 1), round(2 * body, 1)))
+    body = max(flat(cut(bv, tf, y)) for y in np.linspace(head["spine01"][1] - .06, head["spine01"][1] + .02, 6))
+    aw = (W * np.array([any(t in n for t in ("shoulder", "arm", "wrist", "finger", "metacarpal")) for n in names])[J]).sum(1) < .35; tb = bf[aw[bf].all(1)]
+    girth = lambda y: flat(np.vstack([cut(bv, tb, y), cut(pv, pf, y)]))
+    views = photo_views(image, spec); q = views[0]; nw = pattern(spec, q)[1]["nw"] * CM; top = np.max(bv[(np.abs(np.abs(bv[:, 0]) - nw) < .012) & (bv[:, 1] < head["neck02"][1]), 1])
+    # 가슴이 몸보다 작은 옷은 입으면 몸 둘레까지 늘어난다. 안 늘리면 어깨가 한쪽으로 끌려 내려간다
+    A = assemble(spec, views, lace, (lambda d: max(flat(cut(bv, tb, top - d * CM)), body if d < 32 else 0) / 2 + .4) if spec["chest"] < body else None); goal = dict(spec, chest=spec["chest"] * A["wide"])
+    x, cuffs = start(A, bv, head, girth); hand = (W * np.array([any(t in n for t in ("wrist", "finger", "metacarpal")) for n in names])[J]).sum(1) > .5; see = ~(aw & (bv[:, 1] < pv[:, 1].max() - .004)) & ~hand
+    if not A["rs"]: see &= (W * np.array([any(t in n for t in ("lowerarm", "upperarm")) for n in names])[J]).sum(1) < .5      # 민소매는 팔에 닿을 일이 없다. 팔을 두면 붙는 옷의 옆선이 팔 바깥에 걸려 한쪽으로 끌려간다
+    x = drape(A, *map(np.vstack, zip(dense_surface(bv, bn, bf[see[bf].all(1)]), dense_surface(pv, pn, pf))), x, cuffs, goal)   # 바지에 가려진 몸은 빼서 상의가 바지 안으로 들어가지 않게
+    if DEBUG is not None: DEBUG.update(A=A, x=x)
+    got = measure(A, x); err = {k: round(float(got[k] - goal[k]), 2) for k in got if k != "hem"}; notes = ["목둘레·소매통·어깨 기울기는 치수표에 없어 추정"]
+    fit = dict(chest=(round(2 * spec["chest"], 1), round(2 * body, 1)))
     if 2 * spec["chest"] * (1 + stretch / 100) < 2 * body - .5: notes.append(f"안 맞음: 가슴 {2 * (spec['chest'] - body):.1f}cm")
     if cuffs and cuffs[0][2] > .03: notes.append(f"소매가 손목보다 {cuffs[0][2] / CM:.0f}cm 길게 내려옴")
     if got["hem"] > spec["hem"] + .5: notes.append(f"밑단 시보리 둘레 {spec['hem'] * 2:g}cm가 바지 위에서 {got['hem'] * 2:.0f}cm로 늘어남")
@@ -552,7 +583,7 @@ def process(image, spec, base, out, stretch=0, fabric=None, fabric_cm=8., lace=F
     for _ in range(30): pw = .4 * pw + .6 * (M @ pw)
     pw = pw[A["phys"]]; ti = np.argsort(-pw, 1)[:, :4]; tw = np.take_along_axis(pw, ti, 1); tw /= tw.sum(1, keepdims=True)
     buf = io.BytesIO(); Image.fromarray(lace_atlas(A["atlas"], A["xs"], views, spec)).save(buf, "WEBP", quality=90) if lace else Image.fromarray(A["atlas"]).save(buf, "JPEG", quality=92); g.bin += b"\0" * (-len(g.bin) % 4); g.j["bufferViews"].append(dict(buffer=0, byteOffset=len(g.bin), byteLength=len(buf.getvalue()))); g.bin += buf.getvalue()
-    g.j["images"].append(dict(bufferView=len(g.j["bufferViews"]) - 1, mimeType="image/webp" if lace else "image/jpeg")); g.j["textures"].append(dict(extensions=dict(EXT_texture_webp=dict(source=len(g.j["images"]) - 1))) if lace else dict(source=len(g.j["images"]) - 1)); g.j["materials"].append(dict(name="top_mat", doubleSided=True, pbrMetallicRoughness=dict(baseColorTexture=dict(index=len(g.j["textures"]) - 1), metallicFactor=0, roughnessFactor=.95)))
+    g.j["images"].append(dict(bufferView=len(g.j["bufferViews"]) - 1, mimeType="image/webp" if lace else "image/jpeg")); g.j["textures"].append(dict(extensions=dict(EXT_texture_webp=dict(source=len(g.j["images"]) - 1))) if lace else dict(source=len(g.j["images"]) - 1)); g.j["materials"].append(dict(name="top_open" if A["slit"] else "top_mat", doubleSided=True, pbrMetallicRoughness=dict(baseColorTexture=dict(index=len(g.j["textures"]) - 1), metallicFactor=0, roughnessFactor=.95)))
     if lace:                                              # 구멍은 그리지 않는다. 겹치는 순서와 상관없이 뒤의 팔이 보인다
         g.j["materials"][-1].update(alphaMode="MASK", alphaCutoff=.5); g.j["extensionsUsed"] = sorted({*g.j.get("extensionsUsed", []), "EXT_texture_webp"}); g.j["extensionsRequired"] = sorted({*g.j.get("extensionsRequired", []), "EXT_texture_webp"})
     P = dict(POSITION=g.add(v.astype(np.float32), "VEC3"), NORMAL=g.add(normals(v, f, wv, wf), "VEC3"), TEXCOORD_0=g.add(A["uv"].astype(np.float32), "VEC2"), JOINTS_0=g.add(ti.astype(np.uint16), "VEC4"), WEIGHTS_0=g.add(tw.astype(np.float32), "VEC4"))
@@ -562,6 +593,5 @@ def process(image, spec, base, out, stretch=0, fabric=None, fabric_cm=8., lace=F
         g.j["materials"][-1]["normalTexture"] = dict(index=len(g.j["textures"]) - 1, texCoord=1, scale=1.0); P["TEXCOORD_1"] = g.add((A["real"] / [tw_, th_]).astype(np.float32), "VEC2")
     g.j["meshes"].append(dict(name="top_clean", primitives=[dict(attributes=P, indices=g.add(f.astype(np.uint32).ravel(), "SCALAR", 34963), material=len(g.j["materials"]) - 1)])); ref = next(i for i, n in enumerate(g.j["nodes"]) if n.get("name") == "pants_clean"); g.j["nodes"].append(dict(name="top_clean", mesh=len(g.j["meshes"]) - 1, skin=0)); new = len(g.j["nodes"]) - 1
     (next((n["children"] for n in g.j["nodes"] if ref in n.get("children", [])), None) or g.j["scenes"][0]["nodes"]).append(new); g.save(out)
-    # 몸보다 작은 사이즈는 가슴이 몸에 맞춰 늘어난 것이라 잘못 만든 것으로 세지 않는다. 몸보다 더 늘어났으면 센다
-    tight = any(n.startswith("안 맞음: 가슴") for n in notes) and 0 < err["chest"] and got["chest"] <= body + .5
-    return dict(size_error_cm=err, max_size_error_cm=max(abs(z) for k, z in err.items() if not (tight and k == "chest")), fit=fit, notes=notes, seconds=round(time.perf_counter() - t0, 1), points=len(x))
+    loose = A["wide"] > 1 and got["chest"] <= 1.06 * body      # 몸에 맞춰 늘어난 가슴 폭은 몸이 정한 것이라 잘못 만든 것으로 세지 않는다. 몸보다 6% 넘게 늘어났으면 센다
+    return dict(size_error_cm=err, max_size_error_cm=max(abs(z) for k, z in err.items() if k != "chest" or not loose), fit=fit, notes=notes, seconds=round(time.perf_counter() - t0, 1), points=len(x))

@@ -134,3 +134,12 @@ def test_short_sleeves_and_sleeveless(tmp_path):
         tee(short).save(tmp_path / "a.png"); views = T.photo_views(tmp_path / "a.png", spec); A = T.assemble(spec, views); arms = [k for k in A["pid"] if k[0] == "a"]
         assert len(views) == 2 and bool(arms) == short and A["rs"] == (13 if short else 0)
         if short: assert 9 < A["cuff"] < 13 and abs(A["s"][-1] - 20) < 1e-6
+
+
+def test_small_knit_stretches_to_body(tmp_path):
+    """몸보다 작은 민소매: 어깨선은 치수 그대로 두고, 좁은 줄만 몸 폭까지 늘린다. 안 늘리면 한쪽 어깨에서 흘러내린다"""
+    import top_pipeline as T
+    from preprocess import read_top_sizes
+    spec = read_top_sizes("사이즈\t총장\t어깨\t가슴\nS\t45\t23\t32\n", False, "슬리브리스 니트")[0]["S"]; tee(False).save(tmp_path / "a.png"); views = T.photo_views(tmp_path / "a.png", spec)
+    a, b = T.assemble(spec, views), T.assemble(spec, views, need=lambda d: 21.5); w = lambda A, r: 2 * A["P"][0][r, -1, 0]
+    assert a["wide"] == 1 and abs(w(b, 0) - 23) < 1e-6 and abs(w(b, T.RA + 1) - 43) < .1 and b["xs"] == a["xs"] and len(set(a["xs"])) == 3

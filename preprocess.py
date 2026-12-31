@@ -17,12 +17,16 @@ RANGE = dict(waist=(25, 65), hip=(35, 80), rise=(18, 45), thigh=(18, 50), hem=(8
 NAMES = [("thigh", "허벅|thigh"), ("hip", "엉덩|힙|hip"), ("rise", "밑위|앞밑위|rise"), ("hem", "밑단|hem|leg ?opening"),
          ("waist", "허리|waist"), ("length", "총장|총 ?길이|기장|outseam|length")]
 KID_RANGE = dict(waist=(18, 45), hip=(24, 65), rise=(14, 38), thigh=(13, 42), hem=(8, 40), length=(35, 105))
-TOP = dict(length=(35, 90), shoulder=(26, 75), chest=(33, 85), sleeve=(6, 75), hem=(26, 85))
+TOP = dict(length=(35, 90), shoulder=(18, 75), chest=(26, 85), sleeve=(6, 75), hem=(26, 85))
 TOP_KID = dict(length=(30, 70), shoulder=(22, 58), chest=(28, 62), sleeve=(6, 60), hem=(20, 60))
 TOP_NAMES = [("yoke", "화장"), ("shoulder", "어깨|shoulder"), ("chest", "가슴|품|chest"), ("sleeve", "소매|sleeve"), ("hem", "밑단|hem"), ("length", "총장|총 ?길이|기장|length")]
 # 화장(목 뒤 가운데~소매 끝)만 적힌 옷의 어깨너비를 가슴 단면과 총장으로 어림한다. 어깨·가슴·총장이 모두 적힌 상의 5,599개 사이즈에서 구했고 절반은 2.2cm 안에서 맞는다
 SHOULDER_FROM = dict(base=3.48, chest=.905, length=-.08)
+# 앞을 열어 입는 겉옷. 셔츠처럼 입는 재킷과 앞이 반만 열리는 옷은 잠근 모양으로 만든다
+OPENS = r"재킷|자켓|쟈켓|jacket|블레이저|blazer|코트|\bcoat\b|블루종|blouson|집업|zip[- ]?up|점퍼|jumper|베스트 자켓"
+CLOSED = r"반집업|하프 ?집업|half[- ]?zip|아노락|anorak|풀오버|pullover|coated|코티드"
 TOP_KO = dict(length="총장", shoulder="어깨", chest="가슴", sleeve="소매", hem="밑단")
+SHORTS = 72                                               # 총장이 이보다 짧으면(cm) 반바지다
 KO = dict(waist="허리", hip="엉덩이", rise="밑위", thigh="허벅지", hem="밑단", length="총장")
 NEED = ("waist", "hip", "length")
 # 쇼핑몰 9곳의 치수표로 맞춘 계산식(단면 cm, 2026-12-31). 쇼핑몰을 하나씩 빼고 맞혀 본 평균 오차: 엉덩이 1.8cm(바지 516벌), 허벅지 1.5cm(516벌). 성인 옷만 쓴다
@@ -109,7 +113,7 @@ def read_sizes(text, kid=False):
 
 def read_top_sizes(text, kid=False, name=""):
     """상의 치수표. 총장·어깨·가슴·소매는 반드시 있어야 하고, 밑단이 없으면 옷 종류마다 정한 비율(TOP_HEM)로 가슴에서 추정해 기록한다."""
-    ratio = next((r for r, p in TOP_HEM if re.search(p, name, re.I)), .93); bare = bool(re.search(r"민소매|슬리브리스|나시|sleeveless|\bvest\b|조끼|베스트(?!셀러)|tank ?top|캐미솔", name, re.I))      # 민소매는 소매 치수가 없는 것이 맞다
+    ratio = next((r for r, p in TOP_HEM if re.search(p, name, re.I)), .93); opens = bool(re.search(OPENS, name, re.I)) and not re.search(CLOSED, name, re.I); bare = bool(re.search(r"민소매|슬리브리스|나시|sleeveless|\bvest\b|조끼|베스트(?!셀러)|tank ?top|캐미솔", name, re.I))      # 민소매는 소매 치수가 없는 것이 맞다
     rows = [[c.strip() for c in re.split(r"\t|,|\||\s{2,}", ln.strip().strip("|"))] for ln in text.splitlines() if ln.strip()]; rows = [r for r in rows if len(r) > 1 and not all(re.fullmatch(r":?-*:?", c) for c in r)]; P = lambda t: part(t, TOP_NAMES)
     if not rows: raise Reject("치수표를 읽지 못함")
     if sum(P(c) is not None for c in rows[0][1:]) < 2:
@@ -125,6 +129,7 @@ def read_top_sizes(text, kid=False, name=""):
         miss = [TOP_KO[k] for k in ("length", "shoulder", "chest", "sleeve") if k not in d and not (k == "sleeve" and bare)]
         if miss: raise Reject(f"{name} 사이즈에 {'·'.join(miss)} 실측이 없음: 핏을 판단할 수 없어 만들지 않음")
         if "hem" not in d: d["hem"] = round(d["chest"] * ratio, 1); est = True
+        if opens: d["open"] = 1
         for k, (lo, hi) in (TOP_KID if kid else TOP).items():
             if k in d and not lo <= d[k] <= hi: raise Reject(f"{TOP_KO[k]} 값이 상의 범위({lo}~{hi}cm)를 벗어남: {d[k]:g}")
         sizes[name] = d
@@ -255,11 +260,11 @@ def skin_ratio(p):
     return ((c[:, 0] > 70) & (c[:, 1] > 137) & (c[:, 1] < 175) & (c[:, 2] > 85) & (c[:, 2] < 126)).mean()
 
 
-def prepare_photo(files, out, top=False, flat=False):
+def prepare_photo(files, out, top=False, flat=False, short=False):
     """사진 1장(앞, 또는 앞+뒤가 한 장) 또는 front/back 두 장 -> 위=앞, 아래=뒤 한 장."""
     notes, got = [], []
     for f in files:
-        rgb, alpha = load(f); ps, bg, how = pieces(rgb, alpha, top)
+        rgb, alpha = load(f); ps, bg, how = pieces(rgb, alpha, top or short)
         if len(ps) > 2 or (len(files) > 1 and len(ps) > 1):
             raise Reject(f"{f.name}: 옷이 {len(ps)}벌로 보임. 한 벌만 나온 사진이 필요함")
         if how == "grabcut":
@@ -271,11 +276,11 @@ def prepare_photo(files, out, top=False, flat=False):
             ps.sort(key=lambda p: p["x"].start if side else p["y"].start)
         else:
             side = False
-        if top: ps = [dict(p, mask=fill_small(p["mask"])) for p in ps]
+        if top or short: ps = [dict(p, mask=fill_small(p["mask"])) for p in ps]
         got += [dict(p, how=how) for p in ps]; keep = len(files) == 1 and how == "plain" and not side
     for p in got:
         h, w = p["mask"].shape; s = skin_ratio(p); mid = p["mask"][int(.85 * h):int(.97 * h), int(.35 * w):int(.65 * w)]
-        if not top and h < 1.15 * w and mid.all(1).mean() > .5:
+        if not top and not short and h < 1.15 * w and mid.all(1).mean() > .5:
             raise Reject("바지가 아님(다리 갈라짐 없음): 상의면 product.json의 category를 top으로 적어 주세요")
         if not flat and .05 < s < (.25 if top else .6):                    # 갈색·노란 니트는 옷 전체가 피부색 범위에 들어가므로 상의는 일부만 피부색일 때만 거른다
             raise Reject("모델 착용 사진으로 보임(피부색 감지): 옷만 펼쳐 놓은 상품 사진이 필요함")
@@ -328,7 +333,7 @@ def prepare(folder, out):
     if not files or ("front" not in imgs and len(files) > 1):
         raise Reject("사진 1장 또는 front.jpg/back.jpg가 필요함")
     fabric, n2 = read_fabric(info); cloth, n3 = read_cloth(info, fabric); n2 = n2 + n3; out = Path(out); out.mkdir(parents=True, exist_ok=True)
-    image = out / f"{folder.name}.png"; notes += n2 + prepare_photo(files, image, top, bool(info.get("flat")))
+    image = out / f"{folder.name}.png"; notes += n2 + prepare_photo(files, image, top, bool(info.get("flat")), not top and max(z["length"] for z in sizes.values()) < SHORTS)
     st = info.get("max_stretch_pct")
     return dict(id=folder.name, name=info.get("name") or folder.name, gender=g, sizes=sizes, fabric=fabric, cloth=cloth, stretch=st, kind="top" if top else "pants", closeup=str(close.resolve()) if close else None, closeup_cm=float(info.get("fabric_cm", 8)), lace=info.get("lace") == "소매",
                 material=info.get("material", ""), note=info.get("note", ""), image=str(image.resolve()), notes=notes)
