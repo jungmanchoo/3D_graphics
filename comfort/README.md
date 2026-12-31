@@ -4,7 +4,7 @@
 
 ```bash
 pip install numpy scipy pillow opencv-python-headless       # C 컴파일러(cc)도 필요. GPU는 쓰지 않는다
-python3 comfort/shop.py out                                  # 등록된 상품 전부 -> out/comfort.json
+python3 comfort/shop.py out --jobs 8                         # 등록된 상품 전부 -> out/comfort.json. 여러 옷을 함께 계산한다(기본은 코어 수)
 python3 comfort/comfort.py artifacts/live/<reg_id> --root <t-man-fit 경로>   # 준호의 등록 폴더 -> 사이즈마다 comfort.json
 ```
 

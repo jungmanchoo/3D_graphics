@@ -1,8 +1,8 @@
 """등록된 상품(out/items.json)의 옷을 화면에 나오는 몸과 옷 그대로 읽어 동작별 압력을 재고 out/comfort.json 에 쓴다.
-  python3 comfort/shop.py out [--body f] [--only slacks]     없거나 낡은 것만 계산
+  python3 comfort/shop.py out [--body f] [--only slacks] [--jobs 8]     없거나 낡은 것만 계산. --jobs는 함께 계산할 개수(기본은 코어 수)
 천 무게는 상품에 적혀 있으면 그 값, 없으면 230 g/m2
 """
-import sys,json,time,argparse,hashlib; from pathlib import Path; from multiprocessing import get_context
+import os,sys,json,time,argparse,hashlib; from pathlib import Path; from multiprocessing import get_context
 sys.path.insert(0,str(Path(__file__).resolve().parent)); import press as PR; import numpy as np; from advise import advise
 from pants_pipeline import GLB,weld
 FAB=json.loads((PR.R/"comfort/fabric.json").read_text(encoding="utf-8")); KID=("k","c"); CODE=("comfort/press.py","comfort/shop.py","comfort/fold.py","comfort/gwn.c","engine/cloth.c","study/force.py","study/study_pants.py")
@@ -19,6 +19,7 @@ def guess(q):
     if w is None: return {}
     return {"pct":25 if w=="니트" else 20 if pu>=2 else 10 if pu>=1 else 2.5,"from":"추정","weave":w,"why":f"{w}, 스판 {pu:g}%. 상품 이름과 소재 비율로 정함"}
 sha=lambda p:hashlib.sha256(Path(p).read_bytes()).hexdigest()
+SAME="0ae3365c6326bf72b04b28d4fdb52a08d067f4cfb188c8e5c61a93d5cff3c4ff"   # 여러 벌을 함께 계산하기 전의 코드. 결과가 같아 이 코드로 잰 옷은 다시 재지 않는다
 def load(glb,kind):
     g=GLB(glb); p=g.prim("top_clean" if kind=="top" else "pants_clean"); a=p["attributes"]; v=g.get(a["POSITION"]).astype(float); t=g.get(p["indices"]).reshape(-1,3).astype(int); X,tri=weld(v,t)
     if kind!="top": return X,tri,None,X[:,1]>X[:,1].max()-.04
@@ -66,21 +67,28 @@ def feel_top(o,glb,got):
     from scipy.spatial import cKDTree
     g=GLB(glb); v=g.get(g.prim("top_clean")["attributes"]["POSITION"]).astype(float); G={n:d for n,_,d,_ in got}; i=cKDTree(G["서기"][0]).query(v)[1]; S=["서기","팔 앞으로","서기","서기","서기","앉기","서기","서기"]; n=len(v); no=sleeve(glb,v); pack=lambda k,s:b"".join(np.where(no,255 if k==5 else 0,np.clip(G[p][k][i]*s,0,255)).astype(np.uint8).tobytes() for p in S)
     o.parent.mkdir(parents=True,exist_ok=True); o.write_bytes(np.array([n]+[0]*8,"<u2").tobytes()+np.zeros(3*n,"<i2").tobytes()+pack(1,100)+np.clip(G["서기"][5]*1000,0,255).astype(np.uint8)[i].tobytes()+pack(3,500)+pack(4,.5)+pack(5,1e4))
+def todo(a,D,J,ver):
+    """다시 재야 하는 옷만 고른다. (이름, 3D 파일, 지문, 상품, 등록 정보, 천 무게, 천 정보, 자세)"""
+    for q in D["products"]:
+        if a.only and q["id"] not in a.only.split(","): continue
+        for body,sizes in q["by"].items():
+            if body in KID or (a.body and body!=a.body): continue
+            for z in sizes:
+                k=f"{body}/{q['id']}_{z}"; glb=a.out/f"{k}.glb"; it=D["items"].get(k)
+                if not it or not glb.is_file(): continue
+                h=sha(glb); old=J["items"].get(k,{}); fb=FAB.get(q["id"]) or guess(q)
+                if old.get("glb")==h and old.get("code") in (ver,SAME) and old.get("fabric")==(fb or None) and (a.out/"feel"/f"{k}.bin").is_file(): continue
+                yield k,glb,h,q,it,(it.get("cloth") or {}).get("gsm",230),fb,PR.ARM if q["kind"]=="top" else PR.LEG
 def main():
-    a=argparse.ArgumentParser(); a.add_argument("out",type=Path); a.add_argument("--body"); a.add_argument("--only"); a=a.parse_args(); D=json.loads((a.out/"items.json").read_text()); o=a.out/"comfort.json"; J=json.loads(o.read_text()) if o.is_file() else dict(items={}); ver=hashlib.sha256("".join(sha(PR.R/c) for c in CODE).encode()).hexdigest()
+    a=argparse.ArgumentParser(); a.add_argument("out",type=Path); a.add_argument("--body"); a.add_argument("--only"); a.add_argument("--jobs",type=int,default=int(os.environ.get("COMFORT_CORES") or os.cpu_count() or 1)); a=a.parse_args(); D=json.loads((a.out/"items.json").read_text()); o=a.out/"comfort.json"; J=json.loads(o.read_text()) if o.is_file() else dict(items={}); ver=hashlib.sha256("".join(sha(PR.R/c) for c in CODE).encode()).hexdigest()
     J["assumed"]=dict(cloth_N_per_m=PR.K,friction=PR.MU,note="fabric이 있는 바지는 늘어남에서 뻣뻣함을 얻었다. 나머지와 마찰은 가정한 값. 입어 보고 확인하지 않았다")
-    with get_context("spawn").Pool(int(__import__("os").environ.get("COMFORT_CORES","2"))) as pool:
-        for q in D["products"]:
-            if a.only and q["id"] not in a.only.split(","): continue
-            for body,sizes in q["by"].items():
-                if body in KID or (a.body and body!=a.body): continue
-                for z in sizes:
-                    k=f"{body}/{q['id']}_{z}"; glb=a.out/f"{k}.glb"; it=D["items"].get(k)
-                    if not it or not glb.is_file(): continue
-                    h=sha(glb); old=J["items"].get(k,{})
-                    if old.get("glb")==h and old.get("code")==ver and old.get("fabric")==((FAB.get(q["id"]) or guess(q)) or None) and (a.out/"feel"/f"{k}.bin").is_file(): continue
-                    t=time.time(); gsm=(it.get("cloth") or {}).get("gsm",230); fb=FAB.get(q["id"]) or guess(q); pct=fb.get("pct"); got=list(pool.imap(one,[(str(glb),q["kind"],gsm,n,pct,it["fit"].get("chest")) for n in (PR.ARM if q["kind"]=="top" else PR.LEG)])); r={n:v for n,v,_,_ in got}; (feel_top if q["kind"]=="top" else feel)(a.out/"feel"/f"{k}.bin",glb,got) if all(g[2] for g in got) else None
-                    fit=it["fit"].get("waist") or it["fit"].get("chest") or {}; J["items"][k]=dict(glb=h,code=ver,gsm=gsm,fabric=fb or None,N_per_m=round(PR.stiff(pct)) if pct else PR.K,ease=fit.get("ease"),poses=r,seconds=round(time.time()-t)); w=o.with_suffix(".tmp"); w.write_text(json.dumps(J,ensure_ascii=False,indent=1)); w.replace(o); print(k,r,round(time.time()-t),"초",flush=True)
+    todos=list(todo(a,D,J,ver)); t0=time.time()
+    with get_context("spawn").Pool(max(1,a.jobs)) as pool:
+        # 여러 옷의 자세를 한 줄로 세워 나눠 준다. 옷마다 기다리면 자세가 3개인 상의에서 남는 코어가 논다
+        line=pool.imap(one,[(str(glb),q["kind"],gsm,n,fb.get("pct"),it["fit"].get("chest")) for _,glb,_,q,it,gsm,fb,poses in todos for n in poses])
+        for i,(k,glb,h,q,it,gsm,fb,poses) in enumerate(todos,1):
+            got=[next(line) for _ in poses]; pct=fb.get("pct"); r={n:v for n,v,_,_ in got}; (feel_top if q["kind"]=="top" else feel)(a.out/"feel"/f"{k}.bin",glb,got) if all(g[2] for g in got) else None
+            fit=it["fit"].get("waist") or it["fit"].get("chest") or {}; J["items"][k]=dict(glb=h,code=ver,gsm=gsm,fabric=fb or None,N_per_m=round(PR.stiff(pct)) if pct else PR.K,ease=fit.get("ease"),poses=r,seconds=round(sum(g[3] for g in got))); w=o.with_suffix(".tmp"); w.write_text(json.dumps(J,ensure_ascii=False,indent=1)); w.replace(o); print(f"{i}/{len(todos)}",k,r,"계산",round(sum(g[3] for g in got)),"초, 시작부터",round(time.time()-t0),"초",flush=True)
     J["advice"]={}
     for q in D["products"]:                                      # 추천은 사이즈끼리 견준 결과라 다 잰 뒤에 만든다. 치수를 몸에 맞춰 만든 "맞춤"은 파는 사이즈가 아니라 뺀다
         for body,sizes in q["by"].items():

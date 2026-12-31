@@ -88,3 +88,58 @@ def test_missing_sizes_are_estimated():
         read_sizes("사이즈\t허리단면\t밑위\t총장\nM\t40.5\t29.2\t105.5\n")
     top = "사이즈\t총장\t어깨\t가슴\t소매\nM\t70\t50\t56\t60\n"
     assert read_top_sizes(top, name="오버핏 티셔츠")[0]["M"]["hem"] == 56 and read_top_sizes(top, name="로고 맨투맨")[0]["M"]["hem"] == 44.2
+
+
+def shirt(plaid):
+    """소매를 몸통에 붙여 놓은 셔츠 그림. 앞과 뒤를 위아래로 붙인 한 장"""
+    y, x = np.mgrid[:900, :800]; a = np.full((900, 800, 3), (60, 80, 110)); a[((x % 80 < 30) | (y % 80 < 30)) & plaid] = (200, 90, 60); m = Image.new("L", (800, 900)); d = ImageDraw.Draw(m)
+    d.polygon([(320, 60), (480, 60), (585, 110), (590, 860), (210, 860), (215, 110)], fill=255)
+    for s in (1, -1): d.polygon([(400 + s * v, h) for v, h in ((180, 105), (225, 160), (285, 780), (185, 790), (180, 400))], fill=255)
+    o = Image.new("RGB", (800, 900), "white"); o.paste(Image.fromarray(a.astype(np.uint8)), (0, 0), m); two = Image.new("RGB", (800, 1840), "white"); two.paste(o, (0, 0)); two.paste(o, (0, 920)); return two
+
+
+def test_top_from_closed_sleeves(tmp_path):
+    import top_pipeline as T
+    from preprocess import read_top_sizes
+    sizes, notes = read_top_sizes("사이즈\t총장\t화장\t가슴\t밑단\nM\t72\t84\t56\t55\n", False, "셔츠"); q = sizes["M"]
+    assert abs(q["shoulder"] / 2 + q["sleeve"] - 84) < .11 and any("화장" in n for n in notes)      # 어깨 절반 + 소매 = 화장
+    for plaid in (True, False):
+        shirt(plaid).save(tmp_path / "a.png"); views = T.photo_views(tmp_path / "a.png", q); c = T.cloth_patch(views, q)
+        assert len(views) == 2 and all(v.get("guess") for v in views) and (c["score"] > T.PATTERN) == plaid
+
+
+def test_pierced_counts_crossings():
+    """서로 엇갈린 삼각형 두 장은 세고, 떨어뜨리면 세지 않는다"""
+    import top_pipeline as T
+    x = np.array([[0, 0, 0], [.03, 0, 0], [0, .03, 0], [.008, .008, -.01], [.008, .008, .01], [.05, .05, .01]]); F = np.array([[0, 1, 2], [3, 4, 5]]); e = np.array([[0, 1], [1, 2], [0, 2], [3, 4], [4, 5], [3, 5]])
+    assert T.pierced(x, e, F)[3] == 1
+    x[3:] += [0, 0, .05]; assert T.pierced(x, e, F).sum() == 0
+
+
+def tee(short):
+    """소매가 비스듬히 뻗은 반팔 그림. short가 아니면 민소매. 앞과 뒤를 위아래로 붙인 한 장"""
+    m = Image.new("L", (900, 900)); d = ImageDraw.Draw(m); body = [(60, 60), (200, 95), (225, 290), (230, 850), (0, 860), (0, 90)] if short else [(70, 60), (150, 80), (165, 180), (225, 300), (230, 850), (0, 860), (0, 110)]
+    for s in (1, -1):
+        d.polygon([(450 + s * x, y) for x, y in body], fill=255)
+        if short: d.polygon([(450 + s * x, y) for x, y in [(195, 93), (240, 120), (370, 300), (265, 360), (225, 290)]], fill=255)
+    o = Image.new("RGB", (900, 900), "white"); o.paste((60, 80, 110), (0, 0), m); two = Image.new("RGB", (900, 1840), "white"); two.paste(o, (0, 0)); two.paste(o, (0, 920)); return two
+
+
+def test_short_sleeves_and_sleeveless(tmp_path):
+    import top_pipeline as T
+    from preprocess import read_top_sizes, Reject
+    q = read_top_sizes("사이즈\t총장\t어깨\t가슴\t소매\nM\t69\t42\t48\t20\n", False, "반팔 티셔츠")[0]["M"]; bare = read_top_sizes("사이즈\t총장\t어깨\t가슴\nM\t64\t34\t48\n", False, "슬리브리스 탑")[0]["M"]
+    with pytest.raises(Reject): read_top_sizes("사이즈\t총장\t어깨\t가슴\nM\t64\t34\t48\n", False, "셔츠")      # 민소매가 아닌데 소매 치수가 없으면 만들지 않는다
+    for spec, short in ((q, True), (bare, False)):
+        tee(short).save(tmp_path / "a.png"); views = T.photo_views(tmp_path / "a.png", spec); A = T.assemble(spec, views); arms = [k for k in A["pid"] if k[0] == "a"]
+        assert len(views) == 2 and bool(arms) == short and A["rs"] == (13 if short else 0)
+        if short: assert 9 < A["cuff"] < 13 and abs(A["s"][-1] - 20) < 1e-6
+
+
+def test_small_knit_stretches_to_body(tmp_path):
+    """몸보다 작은 민소매: 어깨선은 치수 그대로 두고, 좁은 줄만 몸 폭까지 늘린다. 안 늘리면 한쪽 어깨에서 흘러내린다"""
+    import top_pipeline as T
+    from preprocess import read_top_sizes
+    spec = read_top_sizes("사이즈\t총장\t어깨\t가슴\nS\t45\t23\t32\n", False, "슬리브리스 니트")[0]["S"]; tee(False).save(tmp_path / "a.png"); views = T.photo_views(tmp_path / "a.png", spec)
+    a, b = T.assemble(spec, views), T.assemble(spec, views, need=lambda d: 21.5); w = lambda A, r: 2 * A["P"][0][r, -1, 0]
+    assert a["wide"] == 1 and abs(w(b, 0) - 23) < 1e-6 and abs(w(b, T.RA + 1) - 43) < .1 and b["xs"] == a["xs"] and len(set(a["xs"])) == 3
