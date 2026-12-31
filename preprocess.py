@@ -13,12 +13,12 @@ from scipy import ndimage
 
 IMG = {".jpg", ".jpeg", ".png", ".webp"}
 # 부위별 단면(평평하게 눕혀 잰 폭) 또는 길이로 있을 수 있는 범위(cm)
-RANGE = dict(waist=(25, 65), hip=(35, 80), rise=(18, 45), thigh=(18, 50), hem=(8, 45), length=(60, 130))
+RANGE = dict(waist=(25, 65), hip=(35, 80), rise=(18, 45), thigh=(18, 50), hem=(8, 45), length=(24, 130))
 NAMES = [("thigh", "허벅|thigh"), ("hip", "엉덩|힙|hip"), ("rise", "밑위|앞밑위|rise"), ("hem", "밑단|hem|leg ?opening"),
          ("waist", "허리|waist"), ("length", "총장|총 ?길이|기장|outseam|length")]
 KID_RANGE = dict(waist=(18, 45), hip=(24, 65), rise=(14, 38), thigh=(13, 42), hem=(8, 40), length=(35, 105))
-TOP = dict(length=(45, 90), shoulder=(33, 75), chest=(38, 85), sleeve=(45, 75), hem=(28, 85))
-TOP_KID = dict(length=(30, 70), shoulder=(22, 58), chest=(28, 62), sleeve=(25, 60), hem=(20, 60))
+TOP = dict(length=(35, 90), shoulder=(26, 75), chest=(33, 85), sleeve=(6, 75), hem=(26, 85))
+TOP_KID = dict(length=(30, 70), shoulder=(22, 58), chest=(28, 62), sleeve=(6, 60), hem=(20, 60))
 TOP_NAMES = [("yoke", "화장"), ("shoulder", "어깨|shoulder"), ("chest", "가슴|품|chest"), ("sleeve", "소매|sleeve"), ("hem", "밑단|hem"), ("length", "총장|총 ?길이|기장|length")]
 # 화장(목 뒤 가운데~소매 끝)만 적힌 옷의 어깨너비를 가슴 단면과 총장으로 어림한다. 어깨·가슴·총장이 모두 적힌 상의 5,599개 사이즈에서 구했고 절반은 2.2cm 안에서 맞는다
 SHOULDER_FROM = dict(base=3.48, chest=.905, length=-.08)
@@ -109,7 +109,7 @@ def read_sizes(text, kid=False):
 
 def read_top_sizes(text, kid=False, name=""):
     """상의 치수표. 총장·어깨·가슴·소매는 반드시 있어야 하고, 밑단이 없으면 옷 종류마다 정한 비율(TOP_HEM)로 가슴에서 추정해 기록한다."""
-    ratio = next((r for r, p in TOP_HEM if re.search(p, name, re.I)), .93)
+    ratio = next((r for r, p in TOP_HEM if re.search(p, name, re.I)), .93); bare = bool(re.search(r"민소매|슬리브리스|나시|sleeveless|\bvest\b|조끼|베스트(?!셀러)|tank ?top|캐미솔", name, re.I))      # 민소매는 소매 치수가 없는 것이 맞다
     rows = [[c.strip() for c in re.split(r"\t|,|\||\s{2,}", ln.strip().strip("|"))] for ln in text.splitlines() if ln.strip()]; rows = [r for r in rows if len(r) > 1 and not all(re.fullmatch(r":?-*:?", c) for c in r)]; P = lambda t: part(t, TOP_NAMES)
     if not rows: raise Reject("치수표를 읽지 못함")
     if sum(P(c) is not None for c in rows[0][1:]) < 2:
@@ -122,11 +122,11 @@ def read_top_sizes(text, kid=False, name=""):
             else:
                 if "shoulder" not in d: d["shoulder"] = round(SHOULDER_FROM["base"] + SHOULDER_FROM["chest"] * d["chest"] + SHOULDER_FROM["length"] * d["length"], 1); yoked = True
                 d["sleeve"] = round(y - d["shoulder"] / 2, 1)
-        miss = [TOP_KO[k] for k in ("length", "shoulder", "chest", "sleeve") if k not in d]
+        miss = [TOP_KO[k] for k in ("length", "shoulder", "chest", "sleeve") if k not in d and not (k == "sleeve" and bare)]
         if miss: raise Reject(f"{name} 사이즈에 {'·'.join(miss)} 실측이 없음: 핏을 판단할 수 없어 만들지 않음")
         if "hem" not in d: d["hem"] = round(d["chest"] * ratio, 1); est = True
         for k, (lo, hi) in (TOP_KID if kid else TOP).items():
-            if not lo <= d[k] <= hi: raise Reject(f"{TOP_KO[k]} 값이 상의 범위({lo}~{hi}cm)를 벗어남: {d[k]:g}")
+            if k in d and not lo <= d[k] <= hi: raise Reject(f"{TOP_KO[k]} 값이 상의 범위({lo}~{hi}cm)를 벗어남: {d[k]:g}")
         sizes[name] = d
     if not sizes: raise Reject("치수표에 사이즈별 숫자가 없음")
     return sizes, notes + (["밑단 실측이 없어 가슴 치수로 추정"] if est else []) + (["화장만 있어 어깨너비를 가슴과 총장으로 추정"] if yoked else [])

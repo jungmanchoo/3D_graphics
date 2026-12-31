@@ -114,3 +114,23 @@ def test_pierced_counts_crossings():
     x = np.array([[0, 0, 0], [.03, 0, 0], [0, .03, 0], [.008, .008, -.01], [.008, .008, .01], [.05, .05, .01]]); F = np.array([[0, 1, 2], [3, 4, 5]]); e = np.array([[0, 1], [1, 2], [0, 2], [3, 4], [4, 5], [3, 5]])
     assert T.pierced(x, e, F)[3] == 1
     x[3:] += [0, 0, .05]; assert T.pierced(x, e, F).sum() == 0
+
+
+def tee(short):
+    """소매가 비스듬히 뻗은 반팔 그림. short가 아니면 민소매. 앞과 뒤를 위아래로 붙인 한 장"""
+    m = Image.new("L", (900, 900)); d = ImageDraw.Draw(m); body = [(60, 60), (200, 95), (225, 290), (230, 850), (0, 860), (0, 90)] if short else [(70, 60), (150, 80), (165, 180), (225, 300), (230, 850), (0, 860), (0, 110)]
+    for s in (1, -1):
+        d.polygon([(450 + s * x, y) for x, y in body], fill=255)
+        if short: d.polygon([(450 + s * x, y) for x, y in [(195, 93), (240, 120), (370, 300), (265, 360), (225, 290)]], fill=255)
+    o = Image.new("RGB", (900, 900), "white"); o.paste((60, 80, 110), (0, 0), m); two = Image.new("RGB", (900, 1840), "white"); two.paste(o, (0, 0)); two.paste(o, (0, 920)); return two
+
+
+def test_short_sleeves_and_sleeveless(tmp_path):
+    import top_pipeline as T
+    from preprocess import read_top_sizes, Reject
+    q = read_top_sizes("사이즈\t총장\t어깨\t가슴\t소매\nM\t69\t42\t48\t20\n", False, "반팔 티셔츠")[0]["M"]; bare = read_top_sizes("사이즈\t총장\t어깨\t가슴\nM\t64\t34\t48\n", False, "슬리브리스 탑")[0]["M"]
+    with pytest.raises(Reject): read_top_sizes("사이즈\t총장\t어깨\t가슴\nM\t64\t34\t48\n", False, "셔츠")      # 민소매가 아닌데 소매 치수가 없으면 만들지 않는다
+    for spec, short in ((q, True), (bare, False)):
+        tee(short).save(tmp_path / "a.png"); views = T.photo_views(tmp_path / "a.png", spec); A = T.assemble(spec, views); arms = [k for k in A["pid"] if k[0] == "a"]
+        assert len(views) == 2 and bool(arms) == short and A["rs"] == (13 if short else 0)
+        if short: assert 9 < A["cuff"] < 13 and abs(A["s"][-1] - 20) < 1e-6
