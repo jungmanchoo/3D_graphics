@@ -2,7 +2,7 @@
 
   python from_db.py <상품번호> [<상품번호> ...]    고른 상품만
   python from_db.py --new                         판매 중인 옷 가운데 아직 폴더가 없는 것만
-  python from_db.py --all                         판매 중인 바지와 상의 전부. 바뀐 치수와 사진도 다시 받고, 판매가 끝난 옷의 폴더는 지운다
+  python from_db.py --all                         판매 중인 바지, 상의, 치마 전부. 바뀐 치수와 사진도 다시 받고, 판매가 끝난 옷의 폴더는 지운다
   python pipeline.py --store store_db sync --products products_db    이어서 3D 만들기
 
 .env에 적을 값
@@ -15,15 +15,16 @@ import argparse, io, json, os, re, shutil, sys, tempfile, urllib.request, uuid
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from PIL import Image
-from preprocess import Reject, read_sizes, read_top_sizes
+from preprocess import Reject, read_sizes, read_skirt_sizes, read_top_sizes
 
 ROOT = Path(__file__).resolve().parent
 GENDER = dict(female="f", male="m", unisex="fm")
 # garment_part -> size.txt의 부위 이름. DB의 _flat은 이미 단면이다
 PARTS = dict(pants=dict(waist_flat="허리단면", hip_flat="엉덩이단면", front_rise="밑위", thigh_flat="허벅지단면", hem_flat="밑단단면", length="총장"),
-             top=dict(length="총장", shoulder="어깨", chest_flat="가슴단면", sleeve="소매", hem_flat="밑단단면"))
+             top=dict(length="총장", shoulder="어깨", chest_flat="가슴단면", sleeve="소매", hem_flat="밑단단면"),
+             skirt=dict(waist_flat="허리단면", hip_flat="엉덩이단면", hem_flat="밑단단면", length="총장"))
 # 상의로 등록되지만 top_pipeline이 아직 만들 수 없는 옷 (README의 한계)
-UNSUPPORTED = r"후드|후디|hood|집업|zip|가디건|카디건|cardigan|블라우스|blouse|(?<!티)(?<!티 )(?<!스웻)(?<!스웨트)셔츠|(?<!t)(?<!t-)(?<!t )(?<!sweat)shirt"
+UNSUPPORTED = r"후드|후디|hood|가디건|카디건|cardigan|블라우스|blouse"
 EXT = dict(JPEG=".jpg", PNG=".png", WEBP=".webp")
 
 
@@ -50,9 +51,9 @@ def connect():
 
 
 def fetch(db, ids=None):
-    """상품마다 dict(id, name, kind, gender, fabric, note, waist_banding, colors, images, sizes). ids가 없으면 판매 중인 바지와 상의 전부.
+    """상품마다 dict(id, name, kind, gender, fabric, note, waist_banding, colors, images, sizes). ids가 없으면 판매 중인 바지, 상의, 치마 전부.
     waist_banding(허리 고무줄: 전체/일부/없음) 열이 아직 없는 DB에서는 None이다."""
-    where = "id = any(%s)" if ids else "status = 'selling' and kind in ('pants', 'top')"
+    where = "id = any(%s)" if ids else "status = 'selling' and kind::text in ('pants', 'top', 'skirt')"
     P = {p["id"]: dict(p, colors=[], images=[], sizes={}) for p in db.execute(
         f"select id::text, name, kind::text, gender::text, fabric, note, to_jsonb(products)->>'waist_banding' waist_banding from products where {where} order by id", [ids] if ids else None)}
     for c in db.execute("select id::text, product_id::text pid, name from product_colors where product_id = any(%s::uuid[]) order by sort_order, id", [list(P)]):
@@ -91,7 +92,7 @@ def convert(p):
     if not sizes: raise Reject("치수가 하나도 없음")
     use = [k for k in parts if any(k in d for d in sizes.values())]
     text = "\n".join(["\t".join(["사이즈", *(parts[k] for k in use)])] + ["\t".join([z, *(f"{d[k]:g}" if k in d else "" for k in use)]) for z, d in sizes.items()]) + "\n"
-    notes += (read_sizes if kind == "pants" else read_top_sizes)(text)[1]       # 필수 치수와 범위는 3D 단계와 같은 규칙으로 본다
+    notes += (read_sizes(text) if kind == "pants" else read_skirt_sizes(text) if kind == "skirt" else read_top_sizes(text, False, p["name"]))[1]       # 필수 치수와 범위는 3D 단계와 같은 규칙으로 본다
     guess = {z: g for z, g in guess.items() if g}
     if guess: notes.append("추정한 치수: " + "·".join(dict.fromkeys(x for g in guess.values() for x in g)))
     info = dict(name=p["name"], category=kind, gender=GENDER[p["gender"]], material=p["fabric"], note=p["note"], source_id=p["id"], estimated=guess)
@@ -172,7 +173,7 @@ def run(products, out, log=print, new=False):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("ids", nargs="*", metavar="상품번호"); ap.add_argument("--all", action="store_true", help="판매 중인 바지와 상의 전부. 판매가 끝난 옷의 폴더는 지움"); ap.add_argument("--new", action="store_true", help="아직 폴더가 없는 옷만"); ap.add_argument("--out", type=Path, default=ROOT / "products_db"); a = ap.parse_args()
+    ap.add_argument("ids", nargs="*", metavar="상품번호"); ap.add_argument("--all", action="store_true", help="판매 중인 바지, 상의, 치마 전부. 판매가 끝난 옷의 폴더는 지움"); ap.add_argument("--new", action="store_true", help="아직 폴더가 없는 옷만"); ap.add_argument("--out", type=Path, default=ROOT / "products_db"); a = ap.parse_args()
     if bool(a.ids) + a.all + a.new != 1: ap.error("상품번호, --new, --all 중 하나만 쓰세요")
     try: ids = [uuid.UUID(i) for i in a.ids]
     except ValueError: ap.error("상품번호는 products.id(UUID)여야 함")

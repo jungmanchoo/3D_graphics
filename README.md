@@ -11,7 +11,7 @@
 | 실시간 움직임, 화면 | `engine/`, `webcam_tryon.html` |
 | 몸 | `bodies/`, 체형 10종은 `bodies/types/` |
 
-앞을 연 재킷과 후드는 아직 만들 수 없다.
+상의(반팔, 민소매, 셔츠, 앞을 연 재킷), 바지(반바지), 치마를 만든다. 모자, 가는 어깨끈, 어깨 트임, 원피스, 패딩은 아직 만들 수 없다.
 
 아래는 본체를 쓰는 방법이다.
 
@@ -154,6 +154,8 @@ python pipeline.py serve      # http://127.0.0.1:8002/fit?product=regular&size=M
 | `from_db.py` | 서비스 DB의 상품을 3D 입력 폴더로 바꾸기 |
 | `pants_pipeline.py` | 2D 사진 → 3D 바지, 뼈대 연결, 치수 검사 |
 | `top_pipeline.py` | 옷본 → 꿰매기 → 중력 계산으로 3D 상의 |
+| `skirt_pipeline.py` | 치마의 무늬 그림과 재단 치수. 화면이 치수대로 재단한다 |
+| `collar.py` | 셔츠와 재킷의 접힌 깃 |
 | `studio.py`, `studio.html` | 데모 서버, 상품 등록 화면 |
 | `shop.html` | 쇼핑몰 화면 |
 | `make_body.py` | 키·체중에 맞는 Anny 체형 |

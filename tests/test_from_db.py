@@ -24,6 +24,7 @@ def test_setting(tmp_path, monkeypatch, text, want):
 
 def test_pants():
     info, text, notes = F.convert(PANTS); s, _ = read_sizes(text)
+    s = {z: {k: v for k, v in d.items() if k != "thigh"} for z, d in s.items()}      # 표에 없는 허벅지는 엉덩이로 추정해 채운다
     assert s == {"M-30": dict(waist=40, hip=52, length=104), "L": dict(waist=42.5, hip=54, length=105)}
     assert info["gender"] == "fm" and info["fabric"] == "cotton" and info["estimated"] == {"M-30": ["허리단면"]}
     assert any("추정한 치수: 허리단면" in n for n in notes)
@@ -39,9 +40,9 @@ def test_top():
 
 
 @pytest.mark.parametrize("p, why", [
-    (dict(PANTS, kind="skirt"), "옷 종류"), (dict(PANTS, gender=None), "성별"), (dict(PANTS, sizes={"M": {}}), "치수가 하나도"),
-    (dict(PANTS, sizes={"M": M(waist_flat=40, length=104)}), "엉덩이"), (dict(TOP, sizes={"M": M(length=66, shoulder=50, chest_flat=57, sleeve=24)}), "소매"),
-    (dict(TOP, name="로고 후드 집업"), "후드"), (dict(TOP, name="옥스포드 셔츠"), "셔츠"), (dict(PANTS, sizes={"M 1": M(length=1), "M-1": M(length=1)}), "구분")])
+    (dict(PANTS, kind="dress"), "옷 종류"), (dict(PANTS, gender=None), "성별"), (dict(PANTS, sizes={"M": {}}), "치수가 하나도"),
+    (dict(PANTS, sizes={"M": M(waist_flat=40, length=104)}), "엉덩이"), (dict(TOP, sizes={"M": M(length=66, shoulder=50, chest_flat=57, sleeve=3)}), "소매"),
+    (dict(TOP, name="로고 후드 집업"), "후드"), (dict(TOP, name="니트 가디건"), "가디건"), (dict(PANTS, sizes={"M 1": M(length=1), "M-1": M(length=1)}), "구분")])
 def test_reject(p, why):
     with pytest.raises(Reject, match=why): F.convert(p)
 
