@@ -2,6 +2,7 @@
 import json, sys
 from pathlib import Path
 import numpy as np, pytest
+from scipy import ndimage
 from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parents[1]; sys.path.insert(0, str(ROOT))
 import pipeline as P
@@ -221,3 +222,32 @@ def test_skirt_from_photo(tmp_path):
     assert not notes and c == dict(length=43, waist=70, hip=96, hem=120) and a.shape == (S.H, 2 * S.W, 3) and np.abs(a - [120, 30, 50]).max() < 12
     assert "추정" in read_skirt_sizes("사이즈\t허리\t밑단\t총장\nS\t35\t60\t43\n")[1][0]
     with pytest.raises(Reject): read_skirt_sizes("사이즈\t허리\t엉덩이\nS\t35\t48\n")
+
+
+def test_shirt_sides_and_cuffs_are_not_mirrored(tmp_path):
+    """주머니가 한 번만 나오고, 소매 끝의 단추가 두 번 나오지 않고, 깃 안쪽의 안감이 옷에 남지 않는다"""
+    import top_pipeline as T
+    from preprocess import read_top_sizes
+    q = dict(read_top_sizes("사이즈\t총장\t어깨\t가슴\t밑단\t소매\nM\t72\t46\t56\t55\t60\n", False, "셔츠")[0]["M"], collar=1); im = shirt(False); d = ImageDraw.Draw(im)
+    for y in (0, 920):
+        d.rectangle((470, y + 260, 540, y + 340), fill=(230, 60, 60))
+        for s in (1, -1): d.ellipse((400 + s * 235 - 8, y + 740, 400 + s * 235 + 8, y + 756), fill=(240, 230, 60))
+    im.save(tmp_path / "a.png"); v = T.photo_views(tmp_path / "a.png", q); hole = 24.; a, slot = T.bake(v, q, T.sleeve(q, hole, v[0], q["length"] / v[0]["long"])[1]); xs = slot["xs"]; a = a.astype(int)
+    red = (a[..., 0] - a[..., 1] > 90) & (a[..., 0] - a[..., 2] > 90); yellow = (a[..., 0] - a[..., 2] > 80) & (a[..., 1] - a[..., 2] > 80); many = lambda m: sum(ndimage.sum(m, l, range(1, n + 1)) > 60) if (l := ndimage.label(m)[0]) is not None and (n := l.max()) else 0
+    assert many(red[:, xs[0]:xs[1]]) == 1 and not many(red[:, xs[1]:xs[3]]) and all(many(yellow[:, xs[i]:xs[i] + 170]) <= 1 for i in (1, 2, 4, 5))
+
+
+def test_dress_without_shoulder():
+    """어깨 치수가 없는 민소매 원피스는 가슴에서 어깨를 어림하고, 어림했다고 적는다. 상의는 그대로 거절한다"""
+    from preprocess import read_top_sizes
+    t = "사이즈\t총장\t가슴\t밑단\nS\t82\t48\t54\n"; z, notes = read_top_sizes(t, False, "슬리브리스 원피스", True)
+    assert z["S"]["length"] == 82 and abs(z["S"]["shoulder"] - .72 * 48) < .1 and any("어깨" in n and "추정" in n for n in notes)
+
+
+def test_skirt_front_waist_is_cut(tmp_path):
+    """앞 허리 위로 찍힌 뒤 허리의 안쪽은 앞판 그림에 남지 않는다"""
+    import skirt_pipeline as S
+    im = Image.new("RGB", (900, 1400), (245, 245, 245)); d = ImageDraw.Draw(im)
+    for y in (60, 740): d.polygon([(280, y), (620, y), (780, y + 560), (450, y + 590), (120, y + 560)], fill=(120, 30, 50))
+    d.polygon([(290, 60), (610, 60)] + [(450 + 160 * u, 60 + 34 * (1 - abs(u) ** 2)) for u in np.linspace(1, -1, 41)], fill=(215, 205, 180)); im.save(tmp_path / "a.png")
+    S.process(tmp_path / "a.png", dict(waist=35, hip=48, hem=60, length=43), tmp_path / "a.jpg"); a = np.asarray(Image.open(tmp_path / "a.jpg")).astype(int); assert (np.abs(a[:, :S.W] - [120, 30, 50]).max(2) > 40).mean() < .003

@@ -84,7 +84,7 @@ def asset_key(data, size, body):
     k = [data["photo_sha"], json.dumps(data["sizes"][size], sort_keys=True), data["fabric"], data["stretch"], body["sha"], file_sha(ROOT / "pants_pipeline.py")]
     if data.get("band"): k.append("band")                 # 고무줄이 아닌 옷의 지문은 그대로 둔다
     if data.get("kind") == "top":
-        k += [file_sha(ROOT / "top_pipeline.py"), file_sha(ROOT / "collar.py"), data.get("closeup_sha"), data.get("closeup_cm"), data.get("lace"), folder_sha(under(body))]
+        k += [file_sha(ROOT / "top_pipeline.py"), data.get("closeup_sha"), data.get("closeup_cm"), data.get("lace"), folder_sha(under(body))]
     if data.get("kind") == "skirt": k[-1:] = [file_sha(ROOT / "skirt_pipeline.py")]
     return sha(*k)
 
@@ -185,7 +185,7 @@ def waist_only(fits, label, limit=5):
 def sync(st, folder, bodies, jobs=2, log=print):
     """products/ 와 저장소를 맞춘다. 바뀐 것만 만들고, 실패하면 공개 중인 버전을 건드리지 않는다."""
     t0 = time.perf_counter(); folders = {p.name: p for p in sorted(Path(folder).iterdir()) if p.is_dir() and not p.name.startswith((".", "_"))}
-    env = sha(*[b["id"] + b["sha"] for b in bodies], file_sha(ROOT / "pants_pipeline.py"), file_sha(ROOT / "top_pipeline.py"), file_sha(ROOT / "skirt_pipeline.py"), file_sha(ROOT / "preprocess.py"), file_sha(ROOT / "pipeline.py"), file_sha(ROOT / "collar.py")); n = dict(built=0, reused=0, skipped=0); todo = []
+    env = sha(*[b["id"] + b["sha"] for b in bodies], file_sha(ROOT / "pants_pipeline.py"), file_sha(ROOT / "top_pipeline.py"), file_sha(ROOT / "skirt_pipeline.py"), file_sha(ROOT / "preprocess.py"), file_sha(ROOT / "pipeline.py")); n = dict(built=0, reused=0, skipped=0); todo = []
     for i, f in folders.items():
         old = st.product(i); s = sha(folder_sha(f), env)
         if old and old["input_sha"] == s and old["state"] != "inactive":
@@ -291,7 +291,7 @@ def demo(st, bodies, out):
                 b, z = k.split("/", 1); m = json.loads((st.path / "assets" / f"{key}.json").read_text(encoding="utf-8")); sku = f"{p['id']}_{z}"; items[f"{b}/{sku}"] = dict(sku=sku, fabric=m["fabric"], cloth=d.get("cloth") or None, status="ok", reason=m["reason"], fit=m["fit"])
                 cuts[z] = dict(m["cut"], map=f"skirt/{p['id']}.jpg", plain=not re.search("플리츠|주름|pleat|테니스|tennis", d["name"], re.I), **({"gsm": d["cloth"]["gsm"]} if (d.get("cloth") or {}).get("gsm") else {}))
             skirts.append(dict(id=p["id"], on=p["id"], name=d["name"], g=sorted({k.split("/")[0] for k in d["assets"]}), sizes=list(d["sizes"]), cut=cuts)); continue
-        prods.append(dict(id=p["id"], g="".join(sorted({k.split("/")[0] for k in d["assets"]}, reverse=True)), kind=d.get("kind", "pants"), name=d["name"], sizes=list(d["sizes"]), by={b["id"]: z for b in bodies if (z := [z for z in d["sizes"] if f"{b['id']}/{z}" in d["assets"]])}, note=" ".join(dot(x) for x in (d["material"], d["note"], *d["notes"]) if x and not x.startswith(("소매가 ", "밑단 시보리")))))
+        prods.append(dict(id=p["id"], g="".join(sorted({k.split("/")[0] for k in d["assets"]}, reverse=True)), kind=d.get("kind", "pants"), **({"dress": True} if d.get("dress") else {}), name=d["name"], sizes=list(d["sizes"]), by={b["id"]: z for b in bodies if (z := [z for z in d["sizes"] if f"{b['id']}/{z}" in d["assets"]])}, note=" ".join(dot(x) for x in (d["material"], d["note"], *d["notes"]) if x and not x.startswith(("소매가 ", "밑단 시보리")))))
         for k, key in d["assets"].items():
             b, z = k.split("/", 1); m = json.loads((st.path / "assets" / f"{key}.json").read_text(encoding="utf-8")); sku = f"{p['id']}_{z}"
             shutil.copy(st.path / "assets" / f"{key}.glb", out / b / f"{sku}.glb"); items[f"{b}/{sku}"] = dict(sku=sku, fabric=m["fabric"], cloth=d.get("cloth") or None, status="ok", reason=m["reason"], fit=m["fit"])
