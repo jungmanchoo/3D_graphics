@@ -66,6 +66,22 @@ python bench.py --products <상품 폴더들이 있는 폴더> --repeat 3      #
 `gender`는 `f`, `m`, `fm`(공용), `k`(아동). `max_stretch_pct`, `note`, `fabric`(denim/cotton/poly)은 선택이다.
 허리·엉덩이·총장 실측은 반드시 있어야 한다. 밑위·허벅지·밑단은 없으면 사진 비율로 추정하고 기록에 남긴다.
 
+## 서비스 DB에서 상품 가져오기
+
+손으로 폴더를 만들지 않고, 서비스 DB의 사진과 치수(`garment_measurements`)로 `products_db/`를 채운다. DB는 읽기만 한다.
+
+```
+python from_db.py <상품번호> [<상품번호> ...]                      # 고른 상품만
+python from_db.py --new                                          # 아직 폴더가 없는 새 옷만
+python from_db.py --all                                          # 판매 중인 바지와 상의 전부
+python pipeline.py --store store_db sync --products products_db   # 이어서 3D 만들기
+```
+
+`.env`에 `DATABASE_URL`(읽기 전용 계정이면 좋다)을 적는다. DB의 사진 주소가 `/photos/...`처럼 앞부분 없이 저장되어 있으면 `PHOTO_BASE=https://주소`도 적는다.
+필수 치수나 앞면 사진이 없는 옷, 아직 만들 수 없는 옷은 건너뛰고 까닭을 알린다. 추정한 치수는 `product.json`의 `estimated`에 남는다. 색이 여럿이면 색마다 폴더를 만든다.
+`--new`는 이미 받은 옷의 치수나 사진이 바뀐 것, 판매가 끝난 것을 모른다. `--all`은 바뀐 내용을 다시 받고, 판매가 끝난 옷의 폴더를 지워 다음 `sync`에서 내려가게 한다. 자주 `--new`, 하루 한 번 `--all`을 권한다.
+`store/`를 같이 쓰면 `products/`의 상품이 내려가므로 저장소를 `store_db`로 나눈다.
+
 ## 상품이 바뀌면
 
 `sync`를 다시 실행하면 바뀐 부분만 처리한다.
@@ -78,6 +94,7 @@ python bench.py --products <상품 폴더들이 있는 폴더> --repeat 3      #
 | 이전 내용으로 되돌림 | 저장된 3D 재사용 |
 | 새 입력이 잘못됨 | 이전 버전을 계속 공개하고 `failed`로 표시. `get` 결과의 `outdated`가 `true` |
 | 자동 처리에 자신이 없음 | `review`로 두고 `approve` 전까지 공개하지 않음 |
+| 바지 치수가 의심됨 | 위와 같음. 엉덩이가 허리보다 크지 않음, 밑위가 총장의 25%보다 짧음, 입혀 보니 엉덩이는 맞는데 허리만 모든 사이즈에서 5cm 넘게 부족함 |
 | 폴더가 사라짐 | `inactive`로 내리고 3D와 기록은 보관 |
 
 3D 파일 이름은 사진·치수·소재·체형·코드로 만든 지문이다. 지문이 같으면 다시 만들지 않는다.
@@ -132,6 +149,7 @@ python pipeline.py serve      # http://127.0.0.1:8002/fit?product=regular&size=M
 |---|---|
 | `pipeline.py` | 변경 감지, 버전 저장, 명령 |
 | `preprocess.py` | 사진·치수·소재 전처리 |
+| `from_db.py` | 서비스 DB의 상품을 3D 입력 폴더로 바꾸기 |
 | `pants_pipeline.py` | 2D 사진 → 3D 바지, 뼈대 연결, 치수 검사 |
 | `top_pipeline.py` | 옷본 → 꿰매기 → 중력 계산으로 3D 상의 |
 | `studio.py`, `studio.html` | 데모 서버, 상품 등록 화면 |

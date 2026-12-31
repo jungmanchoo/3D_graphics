@@ -156,10 +156,18 @@ def describe(old, new):
     return ", ".join(c) or "처리 방식(코드·체형)"
 
 
+def waist_only(fits, label, limit=5):
+    """입혀 보니 엉덩이는 모든 사이즈에서 맞는데 허리는 모든 사이즈에서 limit cm 넘게 부족하면 까닭을 돌려준다.
+    작은 옷이면 엉덩이도 함께 부족하므로, 허리만 부족하면 치수표나 3D를 의심한다. 5cm는 성인 바지 25벌로 정한 임시 기준이다."""
+    w, h = ([f[k]["ease"] for f in fits] for k in ("waist", "hip"))
+    if len(fits) > 1 and min(h) >= 0 and max(w) < -limit:
+        return f"확인 필요: 엉덩이는 맞는데 허리만 모든 사이즈에서 부족함({label}, 가장 덜 부족한 사이즈도 {-max(w):.1f}cm)"
+
+
 def sync(st, folder, bodies, jobs=2, log=print):
     """products/ 와 저장소를 맞춘다. 바뀐 것만 만들고, 실패하면 공개 중인 버전을 건드리지 않는다."""
     t0 = time.perf_counter(); folders = {p.name: p for p in sorted(Path(folder).iterdir()) if p.is_dir() and not p.name.startswith((".", "_"))}
-    env = sha(*[b["id"] + b["sha"] for b in bodies], file_sha(ROOT / "pants_pipeline.py"), file_sha(ROOT / "top_pipeline.py"), file_sha(ROOT / "preprocess.py")); n = dict(built=0, reused=0, skipped=0); todo = []
+    env = sha(*[b["id"] + b["sha"] for b in bodies], file_sha(ROOT / "pants_pipeline.py"), file_sha(ROOT / "top_pipeline.py"), file_sha(ROOT / "preprocess.py"), file_sha(ROOT / "pipeline.py")); n = dict(built=0, reused=0, skipped=0); todo = []
     for i, f in folders.items():
         old = st.product(i); s = sha(folder_sha(f), env)
         if old and old["input_sha"] == s and old["state"] != "inactive":
@@ -189,8 +197,11 @@ def sync(st, folder, bodies, jobs=2, log=print):
         bad = {k: err[key] for k, key in d["assets"].items() if key in err}
         if bad:                                           # 일부 사이즈만 공개하면 품절처럼 보이므로 통째로 보류
             k, e = next(iter(bad.items())); fail(st, i, s, f"{k}: {e}", log); continue
-        for key in d["assets"].values():
-            d["notes"] += json.loads((st.path / "assets" / f"{key}.json").read_text(encoding="utf-8"))["notes"]
+        fits = {}
+        for k, key in d["assets"].items():
+            m = json.loads((st.path / "assets" / f"{key}.json").read_text(encoding="utf-8")); d["notes"] += m["notes"]; fits.setdefault(k.split("/", 1)[0], []).append(m["fit"])
+        if d.get("kind") != "top" and d["gender"] != "k":  # 아동 바지는 고무줄 허리가 많고 기준을 재 보지 않아 뺀다
+            d["notes"] += [x for b, f in fits.items() if (x := waist_only(f, B[b].get("label", b)))]
         d["notes"] = list(dict.fromkeys(d["notes"])); vs = st.versions(i); prev = json.loads(vs[-1]["data"]) if vs else None
         if prev == d:                                     # 파일만 다시 저장됐거나 판매가 재개됨. 되돌리기(rollback)한 버전도 그대로 둔다
             wait = vs[-1]["status"] == "review"; st.set(i, state="review" if wait else "active", message="approve 대기 중" if wait else "", input_sha=s); log(f"{i}: 내용 변화 없음"); continue
