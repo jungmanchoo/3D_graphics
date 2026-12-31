@@ -143,3 +143,16 @@ def test_small_knit_stretches_to_body(tmp_path):
     spec = read_top_sizes("사이즈\t총장\t어깨\t가슴\nS\t45\t23\t32\n", False, "슬리브리스 니트")[0]["S"]; tee(False).save(tmp_path / "a.png"); views = T.photo_views(tmp_path / "a.png", spec)
     a, b = T.assemble(spec, views), T.assemble(spec, views, need=lambda d: 21.5); w = lambda A, r: 2 * A["P"][0][r, -1, 0]
     assert a["wide"] == 1 and abs(w(b, 0) - 23) < 1e-6 and abs(w(b, T.RA + 1) - 43) < .1 and b["xs"] == a["xs"] and len(set(a["xs"])) == 3
+
+
+def test_skirt_from_photo(tmp_path):
+    """A라인 윤곽을 네모로 편 그림에 배경이 남지 않고, 표의 단면이 둘레로 바뀐다"""
+    import skirt_pipeline as S
+    from PIL import Image, ImageDraw
+    from preprocess import read_skirt_sizes, Reject
+    z, notes = read_skirt_sizes("사이즈\t허리단면\t엉덩이단면\t밑단단면\t총장\nS\t35\t48\t60\t43\n"); im = Image.new("RGB", (900, 1400), (245, 245, 245)); d = ImageDraw.Draw(im)
+    for y in (60, 740): d.polygon([(280, y), (620, y), (780, y + 560), (450, y + 590), (120, y + 560)], fill=(120, 30, 50))
+    im.save(tmp_path / "a.png"); c = S.process(tmp_path / "a.png", z["S"], tmp_path / "a.jpg"); a = np.asarray(Image.open(tmp_path / "a.jpg")).astype(int)
+    assert not notes and c == dict(length=43, waist=70, hip=96, hem=120) and a.shape == (S.H, 2 * S.W, 3) and np.abs(a - [120, 30, 50]).max() < 12
+    assert "추정" in read_skirt_sizes("사이즈\t허리\t밑단\t총장\nS\t35\t60\t43\n")[1][0]
+    with pytest.raises(Reject): read_skirt_sizes("사이즈\t허리\t엉덩이\nS\t35\t48\n")
