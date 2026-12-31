@@ -88,3 +88,21 @@ def test_missing_sizes_are_estimated():
         read_sizes("사이즈\t허리단면\t밑위\t총장\nM\t40.5\t29.2\t105.5\n")
     top = "사이즈\t총장\t어깨\t가슴\t소매\nM\t70\t50\t56\t60\n"
     assert read_top_sizes(top, name="오버핏 티셔츠")[0]["M"]["hem"] == 56 and read_top_sizes(top, name="로고 맨투맨")[0]["M"]["hem"] == 44.2
+
+
+def shirt(plaid):
+    """소매를 몸통에 붙여 놓은 셔츠 그림. 앞과 뒤를 위아래로 붙인 한 장"""
+    y, x = np.mgrid[:900, :800]; a = np.full((900, 800, 3), (60, 80, 110)); a[((x % 80 < 30) | (y % 80 < 30)) & plaid] = (200, 90, 60); m = Image.new("L", (800, 900)); d = ImageDraw.Draw(m)
+    d.polygon([(320, 60), (480, 60), (585, 110), (590, 860), (210, 860), (215, 110)], fill=255)
+    for s in (1, -1): d.polygon([(400 + s * v, h) for v, h in ((180, 105), (225, 160), (285, 780), (185, 790), (180, 400))], fill=255)
+    o = Image.new("RGB", (800, 900), "white"); o.paste(Image.fromarray(a.astype(np.uint8)), (0, 0), m); two = Image.new("RGB", (800, 1840), "white"); two.paste(o, (0, 0)); two.paste(o, (0, 920)); return two
+
+
+def test_top_from_closed_sleeves(tmp_path):
+    import top_pipeline as T
+    from preprocess import read_top_sizes
+    sizes, notes = read_top_sizes("사이즈\t총장\t화장\t가슴\t밑단\nM\t72\t84\t56\t55\n", False, "셔츠"); q = sizes["M"]
+    assert abs(q["shoulder"] / 2 + q["sleeve"] - 84) < .11 and any("화장" in n for n in notes)      # 어깨 절반 + 소매 = 화장
+    for plaid in (True, False):
+        shirt(plaid).save(tmp_path / "a.png"); views = T.photo_views(tmp_path / "a.png", q); c = T.cloth_patch(views, q)
+        assert len(views) == 2 and all(v.get("guess") for v in views) and (c["score"] > T.PATTERN) == plaid
