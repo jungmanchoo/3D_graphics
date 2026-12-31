@@ -65,6 +65,8 @@ class Store:
         return ver
 
 
+PLEAT = re.compile("플리츠|주름|pleat|테니스|tennis", re.I)      # 화면이 주름을 접어 재단하는 치마
+
 def body_path(b, folder=ROOT / "bodies"):
     return folder / f"{b['id']}_{b['height']:g}_{b['weight']:g}{'_w%g' % b['waist'] if b.get('waist') else ''}{'_a%g' % b['age'] if b.get('age') else ''}.glb"
 
@@ -126,7 +128,7 @@ def make_top(store, data, size, body, key):
 def make_skirt(store, data, size, body, key):
     """치마는 화면에서 재단하므로 GLB 대신 무늬 그림(jpg)과 재단 치수를 남긴다."""
     import skirt_pipeline
-    A = Path(store) / "assets"; g = A / f"{key}.tmp.jpg"; spec = data["sizes"][size]; c = skirt_pipeline.process(Path(store) / data["photo"], spec, g); f = skirt_pipeline.fit(body["glb"], spec)
+    A = Path(store) / "assets"; g = A / f"{key}.tmp.jpg"; spec = data["sizes"][size]; c = skirt_pipeline.process(Path(store) / data["photo"], spec, g, bool(PLEAT.search(data["name"]))); f = skirt_pipeline.fit(body["glb"], spec)
     bad = [f"안 맞음: {k} {q['ease']:.1f}cm" for k, q in (("허리", f["waist"]), ("엉덩이", f["hip"])) if q["ease"] < -.5]
     (A / f"{key}.tmp.json").write_text(json.dumps(dict(fit=f, fabric=data["fabric"], size_error_cm=0, reason="; ".join(bad), notes=[], cut=c), ensure_ascii=False), encoding="utf-8"); os.replace(g, A / f"{key}.jpg"); os.replace(A / f"{key}.tmp.json", A / f"{key}.json")
 
@@ -289,7 +291,7 @@ def demo(st, bodies, out):
             key = next(iter(d["assets"].values())); (out / "skirt").mkdir(exist_ok=True); shutil.copy(st.path / "assets" / f"{key}.jpg", out / "skirt" / f"{p['id']}.jpg"); cuts = {}
             for k, key in d["assets"].items():
                 b, z = k.split("/", 1); m = json.loads((st.path / "assets" / f"{key}.json").read_text(encoding="utf-8")); sku = f"{p['id']}_{z}"; items[f"{b}/{sku}"] = dict(sku=sku, fabric=m["fabric"], cloth=d.get("cloth") or None, status="ok", reason=m["reason"], fit=m["fit"])
-                cuts[z] = dict(m["cut"], map=f"skirt/{p['id']}.jpg", plain=not re.search("플리츠|주름|pleat|테니스|tennis", d["name"], re.I), **({"gsm": d["cloth"]["gsm"]} if (d.get("cloth") or {}).get("gsm") else {}))
+                cuts[z] = dict(m["cut"], map=f"skirt/{p['id']}.jpg", plain=not PLEAT.search(d["name"]), **({"gsm": d["cloth"]["gsm"]} if (d.get("cloth") or {}).get("gsm") else {}))
             skirts.append(dict(id=p["id"], on=p["id"], name=d["name"], g=sorted({k.split("/")[0] for k in d["assets"]}), sizes=list(d["sizes"]), cut=cuts)); continue
         prods.append(dict(id=p["id"], g="".join(sorted({k.split("/")[0] for k in d["assets"]}, reverse=True)), kind=d.get("kind", "pants"), **({"dress": True} if d.get("dress") else {}), name=d["name"], sizes=list(d["sizes"]), by={b["id"]: z for b in bodies if (z := [z for z in d["sizes"] if f"{b['id']}/{z}" in d["assets"]])}, note=" ".join(dot(x) for x in (d["material"], d["note"], *d["notes"]) if x and not x.startswith(("소매가 ", "밑단 시보리")))))
         for k, key in d["assets"].items():

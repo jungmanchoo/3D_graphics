@@ -211,7 +211,7 @@ def photo_views(path, crotch=None):
         hemrow = b0 + max(0, int(np.argmax(wd >= .99 * wd.max())) - 2)   # 기울어진 밑단: 바깥 모서리 위에서 폭을 고정
         ed[hemrow:] = ed[hemrow]; ed[:int(.012 * h)] = ed[int(.012 * h)]
         out.append(dict(img=fill, ed=ed, cr=cr, h=h, mask=k))
-    for q in out: level_waist(q)
+    for q in out: level_waist(q); level_hem(q)
     f = out[0]; h, cr, e = f["h"], f["cr"], f["ed"]
     leg = lambda y: (e[y, 1] - e[y, 0] + e[y, 3] - e[y, 2]) / 2
     rs = min(.3, cr / h)
@@ -226,6 +226,21 @@ def level_waist(q):
     k, h, w = q["mask"], q["h"], q["mask"].shape[1]; e = q["ed"][int(.03 * h)]; a, b = int(e[0] + .03 * w), int(e[3] - .03 * w); hi = np.where(k.any(0), np.argmax(k, 0), 0).astype(float)
     n = max(5, (b - a) // 13) | 1; t = ndimage.gaussian_filter1d(ndimage.median_filter(hi[a:b], n, mode="nearest"), n / 6, mode="nearest"); top = np.interp(np.arange(w), np.arange(a, b), np.maximum(t, 0)) + .009 * h      # 벨트 고리처럼 위로 솟은 것은 따라가지 않는다
     yy, xx = np.mgrid[:h, :w].astype(np.float32); src = yy + top[None] * np.clip(1 - yy / (.32 * h), 0, 1); q["img"] = cv2.remap(q["img"], xx, src.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); q["waist"] = float(np.ptp(top) / h),
+
+
+def level_hem(q):
+    """밑단을 반듯하게 편다. 밑단이 둥글거나 올이 풀린 바지는 옆 모서리에 뒤판 안쪽과 배경이 비쳐, 밑단에 다른 색 띠가 생긴다. 다리마다 밑단의 줄을 찾아 마지막 1할을 조금 늘린다"""
+    k, h, w = q["mask"], q["h"], q["mask"].shape[1]; n = max(3, h // 45); solid = ndimage.binary_opening(np.pad(k, n), np.ones((n, n)))[n:-n, n:-n]; e = q["ed"][int(.9 * h)]; low = np.where(solid.any(0), h - np.argmax(solid[::-1], 0), 0).astype(float); cut_ = np.full(w, float(h))
+    lab = cv2.cvtColor(cv2.GaussianBlur(q["img"], (0, 0), max(1, h / 400)), cv2.COLOR_RGB2LAB).astype(np.float32); base = np.median(lab[int(.6 * h):int(.88 * h)][k[int(.6 * h):int(.88 * h)]], 0)
+    for a, b in ((e[0], e[1]), (e[2], e[3])):
+        a, b = int(a + .04 * (b - a)), int(b - .04 * (b - a)); m = max(5, (b - a) // 9) | 1
+        if b - a < 12: continue
+        y = low[a:b].copy()
+        for i in range(b - a):                            # 청바지의 색이 끊기고 배경처럼 밋밋한 색만 남는 아래쪽은 뺀다
+            c = lab[int(.93 * h):int(low[a + i]), a + i]
+            if len(c) and np.hypot(*base[1:]) > 0: bad = np.hypot(c[:, 1] - 128, c[:, 2] - 128) < .35 * np.hypot(base[1] - 128, base[2] - 128); run = np.argmax(~bad[::-1]) if (~bad).any() else 0; y[i] -= run if np.hypot(base[1] - 128, base[2] - 128) > 6 else 0
+        cut_[a:b] = ndimage.gaussian_filter1d(ndimage.percentile_filter(y, 25, m, mode="nearest"), m / 5, mode="nearest"); cut_[int(e[0] if a < w / 2 else e[2]):a], cut_[b:int((e[1] if a < w / 2 else e[3]) + 1)] = cut_[a], cut_[b - 1]
+    lift = np.clip(h - cut_ + .006 * h, 0, .08 * h); yy, xx = np.mgrid[:h, :w].astype(np.float32); src = yy - lift[None] * np.clip((yy / h - .88) / .12, 0, 1); q["img"] = cv2.remap(q["img"], xx, src.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); q["hem"] = float(lift.max() / h)
 
 
 def polar(q, c, th):
