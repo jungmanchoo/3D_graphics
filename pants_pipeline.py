@@ -181,7 +181,11 @@ def photo_views(path, crotch=None):
         if size[i] < .4 * size.max():
             continue
         r, c = ndimage.find_objects(lab)[i]
-        views.append((r.start, im[r, c], ndimage.binary_fill_holes(lab[r, c] == i + 1)))
+        k = ndimage.binary_fill_holes(lab[r, c] == i + 1); rgb = im[r, c]; h, w = k.shape; ab = cv2.GaussianBlur(cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB), (0, 0), 1.2)[..., 1:].astype(float); A_, B_ = np.median(ab[k], 0), cv2.cvtColor(np.uint8([[bg]]), cv2.COLOR_RGB2LAB)[0, 0, 1:].astype(float)
+        if np.hypot(*(A_ - B_)) > 7:                       # 두 다리 사이의 배경에 진 그늘은 밝기만 보면 천과 비슷하다. 색으로 가려 내지 않으면 안쪽 다리에 배경색 띠가 붙는다
+            yy, xx = np.mgrid[:h, :w]; gap = k & (yy > .3 * h) & (np.abs(xx - w / 2) < .16 * w) & (((ab - B_) ** 2).sum(2) < ((ab - A_) ** 2).sum(2) * .6); q_, m_ = ndimage.label(ndimage.binary_opening(gap, iterations=1)); low_ = set(np.unique(q_[int(.9 * h):])) - {0}
+            if low_ and (g_ := np.isin(q_, list(low_))).sum() < .06 * k.sum(): k = k & ~ndimage.binary_dilation(g_, iterations=2)
+        views.append((r.start, rgb, k))
     out = []
     for _, rgb, k in sorted(views, key=lambda q: q[0]):
         h, w = k.shape; mid = w // 2
@@ -197,6 +201,8 @@ def photo_views(path, crotch=None):
             ok = ndimage.binary_erosion(k, iterations=3); yy, xx = np.mgrid[:h, :w]; lum = np.abs(rgb.astype(int) - bg).max(2)
             zone = (yy > .22 * h) & (np.abs(xx - mid) < .16 * w); typical = np.median(lum[ok]); bad = zone & (lum < .72 * typical)
             if crotch: bad &= (yy > crotch * h) & (np.abs(xx - mid) < .05 * w) & (lum < .4 * typical)      # 반바지는 가운데 틈만 본다. 물 빠진 청바지의 밝은 앞면과 지퍼를 배경으로 잘못 보지 않게 한다
+            ab = cv2.GaussianBlur(cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB), (0, 0), 1.5)[..., 1:].astype(float); A_, B_ = np.median(ab[ok], 0), cv2.cvtColor(np.uint8([[bg]]), cv2.COLOR_RGB2LAB)[0, 0, 1:].astype(float)
+            if crotch and np.hypot(*(A_ - B_)) > 7: bad |= (yy > crotch * h) & (np.abs(xx - mid) < .07 * w) & (((ab - B_) ** 2).sum(2) < ((ab - A_) ** 2).sum(2) * .8)      # 그늘진 배경은 밝기로는 천과 비슷해도 색이 배경에 가깝다
             ok &= ~ndimage.binary_dilation(bad, iterations=5)
             near = ndimage.distance_transform_edt(~ok, return_distances=False, return_indices=True)
         fill = rgb[near[0], near[1]]
@@ -210,7 +216,7 @@ def photo_views(path, crotch=None):
         b0 = int(.85 * h); wd = ed[b0:, 1] - ed[b0:, 0] + ed[b0:, 3] - ed[b0:, 2]
         hemrow = b0 + max(0, int(np.argmax(wd >= .99 * wd.max())) - 2)   # 기울어진 밑단: 바깥 모서리 위에서 폭을 고정
         ed[hemrow:] = ed[hemrow]; ed[:int(.012 * h)] = ed[int(.012 * h)]
-        out.append(dict(img=fill, ed=ed, cr=cr, h=h, mask=k))
+        out.append(dict(img=fill, ed=ed, cr=cr, h=h, mask=k, bg=bg))
     for q in out: level_waist(q); level_hem(q)
     f = out[0]; h, cr, e = f["h"], f["cr"], f["ed"]
     leg = lambda y: (e[y, 1] - e[y, 0] + e[y, 3] - e[y, 2]) / 2
@@ -224,7 +230,9 @@ def level_waist(q):
     """허리선을 반듯하게 편다. 펼쳐 찍은 앞 허리는 가운데가 처져 있다. 처진 채로 네모나게 붙이면 그 위의 빈 곳이 둘레의 색으로 늘어나, 앞에 뒤 허리가 달리고 단추가 풀린 것처럼 보인다
     처진 만큼을 허리에서 엉덩이까지 조금씩 끌어올려 채운다"""
     k, h, w = q["mask"], q["h"], q["mask"].shape[1]; e = q["ed"][int(.03 * h)]; a, b = int(e[0] + .03 * w), int(e[3] - .03 * w); hi = np.where(k.any(0), np.argmax(k, 0), 0).astype(float)
-    n = max(5, (b - a) // 13) | 1; t = ndimage.gaussian_filter1d(ndimage.median_filter(hi[a:b], n, mode="nearest"), n / 6, mode="nearest"); top = np.interp(np.arange(w), np.arange(a, b), np.maximum(t, 0)) + .009 * h      # 벨트 고리처럼 위로 솟은 것은 따라가지 않는다
+    n = max(5, (b - a) // 13) | 1; t = ndimage.gaussian_filter1d(ndimage.median_filter(hi[a:b], n, mode="nearest"), n / 6, mode="nearest"); v_ = (np.arange(a, b) - (a + b) / 2) / ((b - a) / 2); mid_, side_, end_ = (np.median(hi[a:b][z]) for z in (np.abs(v_) < .06, (np.abs(v_) > .2) & (np.abs(v_) < .4), np.abs(v_) > .85))
+    if mid_ - side_ > .012 * h: t = np.maximum(t * 0 + end_ + (mid_ - end_) * (1 - v_ ** 2), 0)      # 뒤 허리 안쪽의 흰 상표 자리만 깊게 파여 보이는 사진: 앞 허리선은 양 끝에서 그 자리까지 이어지는 둥근 선이다
+    top = np.interp(np.arange(w), np.arange(a, b), np.maximum(t, 0)) + .005 * h      # 벨트 고리처럼 위로 솟은 것은 따라가지 않는다
     yy, xx = np.mgrid[:h, :w].astype(np.float32); src = yy + top[None] * np.clip(1 - yy / (.32 * h), 0, 1); q["img"] = cv2.remap(q["img"], xx, src.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); q["waist"] = float(np.ptp(top) / h),
 
 
@@ -235,12 +243,13 @@ def level_hem(q):
     for a, b in ((e[0], e[1]), (e[2], e[3])):
         a, b = int(a + .04 * (b - a)), int(b - .04 * (b - a)); m = max(5, (b - a) // 9) | 1
         if b - a < 12: continue
-        y = low[a:b].copy()
+        y = low[a:b].copy(); far = cv2.cvtColor(np.uint8([[q["bg"]]]), cv2.COLOR_RGB2LAB)[0, 0].astype(float) if "bg" in q else base
         for i in range(b - a):                            # 청바지의 색이 끊기고 배경처럼 밋밋한 색만 남는 아래쪽은 뺀다
-            c = lab[int(.93 * h):int(low[a + i]), a + i]
-            if len(c) and np.hypot(*base[1:]) > 0: bad = np.hypot(c[:, 1] - 128, c[:, 2] - 128) < .35 * np.hypot(base[1] - 128, base[2] - 128); run = np.argmax(~bad[::-1]) if (~bad).any() else 0; y[i] -= run if np.hypot(base[1] - 128, base[2] - 128) > 6 else 0
+            y0_ = int(.8 * h); c = lab[y0_:int(low[a + i]), a + i]; n_ = max(4, int(.018 * h))
+            if len(c) and np.hypot(*(far - base)[1:]) > 7: thin_ = np.hypot(*(c - far)[:, 1:].T) < np.hypot(*(c - base)[:, 1:].T); run_ = np.convolve(~thin_, np.ones(n_), "valid") > .85 * n_; y[i] = y0_ + (len(run_) - 1 - np.argmax(run_[::-1]) + n_ if run_.any() else len(c)); continue      # 올이 풀린 밑단: 아래에서 올라가며 천이 이어지기 시작하는 데까지만 옷이다. 낱올과 배경은 뺀다
+            if len(c) and np.hypot(*base[1:]) > 0: bad = np.hypot(c[:, 1] - 128, c[:, 2] - 128) < .35 * np.hypot(base[1] - 128, base[2] - 128); bad = bad[max(0, int(.13 * h)):]; run = np.argmax(~bad[::-1]) if (~bad).any() else 0; y[i] -= run if np.hypot(base[1] - 128, base[2] - 128) > 6 else 0
         cut_[a:b] = ndimage.gaussian_filter1d(ndimage.percentile_filter(y, 25, m, mode="nearest"), m / 5, mode="nearest"); cut_[int(e[0] if a < w / 2 else e[2]):a], cut_[b:int((e[1] if a < w / 2 else e[3]) + 1)] = cut_[a], cut_[b - 1]
-    lift = np.clip(h - cut_ + .006 * h, 0, .08 * h); yy, xx = np.mgrid[:h, :w].astype(np.float32); src = yy - lift[None] * np.clip((yy / h - .88) / .12, 0, 1); q["img"] = cv2.remap(q["img"], xx, src.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); q["hem"] = float(lift.max() / h)
+    lift = np.clip(h - cut_ + .006 * h, 0, .14 * h); yy, xx = np.mgrid[:h, :w].astype(np.float32); src = yy - lift[None] * np.clip((yy / h - .72) / .28, 0, 1); q["img"] = cv2.remap(q["img"], xx, src.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); q["hem"] = float(lift.max() / h)
 
 
 def polar(q, c, th):
@@ -333,7 +342,7 @@ def sew(views, spec, bv, bf, rows=72, N=36, cling=0, rc=None, legs=True):
     V, F, UV = [], [], []; base = 0; SZ = 1024
     for s_, q in ((0, fr), (1, views[1] if len(views) > 1 else fr)):
         hh, ww = q["img"].shape[:2]; k = q["mask"]; X = np.arange(ww)
-        lowest = np.where(k.any(0), hh - 1 - np.argmax(k[::-1], 0), hh - 1); highest = np.where(k.any(0), np.argmax(k, 0), 0)
+        lowest = np.where(k.any(0), hh - 1 - np.argmax(k[::-1], 0), hh - 1) if "hem" not in q else np.full(ww, hh - 1); highest = np.where(k.any(0), np.argmax(k, 0), 0) if "waist" not in q else np.zeros(ww)      # 사진에서 이미 편 허리와 밑단을 여기서 또 맞추면 두 번 밀려 허리단이 잘리고 단추가 안 보인다
         pr = np.linspace(0, hh - 1, rows + 1); Q = np.stack([np.interp(pr, np.arange(hh), q["ed"][:, i]) for i in range(4)], 1)
         for m in (0, 1):
             right = (m == 0) ^ (s_ == 1)                  # 앞 사진은 +x가 오른쪽, 뒤 사진은 왼쪽
@@ -349,7 +358,10 @@ def sew(views, spec, bv, bf, rows=72, N=36, cling=0, rc=None, legs=True):
     atlas = Image.new("RGB", (2 * SZ, SZ))
     for n, q in enumerate((fr, views[1] if len(views) > 1 else fr)):
         atlas.paste(Image.fromarray(q["img"]).resize((SZ, SZ), Image.LANCZOS), (n * SZ, 0))
-    atlas = Image.fromarray(clean_edge(np.asarray(atlas))[0])
+    near_ = np.zeros((SZ, 2 * SZ), bool); yy = np.arange(SZ)      # 지울 곳은 옷본의 가장자리뿐이다. 안쪽까지 보면 청바지의 물 빠진 자리, 단추, 재봉선이 뭉개진다
+    for n, q in enumerate((fr, views[1] if len(views) > 1 else fr)):
+        hh, ww = q["img"].shape[:2]; E_ = np.stack([np.interp(yy / SZ * hh, np.arange(hh), q["ed"][:, i]) for i in range(4)], 1) / ww * SZ; X = np.arange(SZ)[None]; low_ = (yy > q["cr"] / hh * SZ)[:, None]; near_[:, n * SZ:(n + 1) * SZ] = (X < E_[:, :1] + .03 * SZ) | (X > E_[:, 3:] - .03 * SZ) | low_ & (X > E_[:, 1:2] - .03 * SZ) & (X < E_[:, 2:3] + .03 * SZ)
+    atlas = Image.fromarray(clean_edge(np.asarray(atlas), near_)[0])
     buf = io.BytesIO(); atlas.save(buf, "JPEG", quality=92)
     dims = dict(length=np.linalg.norm(np.diff(P[0, 0, :, 0], axis=0), axis=1).sum(), rise=np.linalg.norm(np.diff(P[0, 0, :rc + 1, 0], axis=0), axis=1).sum(), **{k: real(lv[k], k in ("thigh", "hem")) for k in ("waist", "hip", "thigh", "hem")})
     rr_ = np.arange(rows + 1); short = (np.where(rr_ <= rc, 2 * allw, 2 * legw) < body_g - .005) & ((rr_ <= lv["hip"]) | (rr_ > rc)); col = np.tile(np.repeat(short, H + 1), 4), np.tile(np.repeat((rr_ > lv["hip"] + 1) & (rr_ <= rc + 2), H + 1), 4)
@@ -404,7 +416,7 @@ def hang(v, f, bv, bf, spec, rows=72, N=36):
     return x[inv], dims()
 
 
-def clean_edge(rgb):
+def clean_edge(rgb, near=None):
     """한 가지 색 옷의 사진에서 옷이 아닌 조각을 지운다. 사진 가장자리의 밝은 테두리, 가랑이 사이로 비친 배경, 옆선에서 잘린 글자가 옷 옆면에 흰 조각으로 남던 것이다.
     무늬가 있는 옷은 어디까지가 옷인지 알 수 없어 건드리지 않는다. 돌려주는 값: (그림, 지운 비율 %)"""
     L=cv2.cvtColor(rgb.astype(np.float32)/255,cv2.COLOR_RGB2LAB);h,w=L.shape[:2]
@@ -413,7 +425,7 @@ def clean_edge(rgb):
     if C<18 or np.percentile(d,90)>.35*C: return rgb,0.                     # 무채색이거나 무늬가 있는 옷
     top=np.percentile(c[:,0],98);u=(np.arange(w)/w*4)%1;side=np.minimum(u,1-u)[None]<.3;D=np.hypot(L[...,1]-m[1],L[...,2]-m[2]);bad=(L[...,0]>top+4)|(side&(L[...,0]>m[0]*.45)&((L[...,0]>top+1)|(D>max(np.percentile(d,97)*1.15,6))))|((L[...,0]>m[0]*.8)&(np.hypot(L[...,1],L[...,2])<.5*C))
     dark=(L[...,0]<m[0]*.45).astype(np.uint8);q,lab,st,_=cv2.connectedComponentsWithStats(dark);big=np.isin(lab,[i for i in range(1,q) if st[i,4]>.005*h*w]);bad|=(dark>0)&~big   # 넓은 검은 부분은 옷의 배색이다
-    warm=cv2.dilate(((L[...,2]>m[2]+12)&(m[2]<0)).astype(np.uint8),np.ones((25,25),np.uint8))>0;thin=bad&~(cv2.morphologyEx(bad.astype(np.uint8),cv2.MORPH_OPEN,np.ones((25,25),np.uint8))>0);bad&=~(warm&thin)   # 청바지의 누런 실밥은 옷이다. 지우면 주머니와 지퍼 선이 사라진다
+    warm=cv2.dilate(((L[...,2]>m[2]+12)&(m[2]<0)).astype(np.uint8),np.ones((25,25),np.uint8))>0;thin=bad&~(cv2.morphologyEx(bad.astype(np.uint8),cv2.MORPH_OPEN,np.ones((25,25),np.uint8))>0);bad&=~(warm&thin)if near is None else near   # 청바지의 누런 실밥은 옷이다. 지우면 주머니와 지퍼 선이 사라진다
     bad=cv2.morphologyEx(bad.astype(np.uint8),cv2.MORPH_OPEN,np.ones((2,2),np.uint8));bad=cv2.dilate(bad,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(21,21)))>0;bad&=~big
     ok=(~bad)&(L[...,0]>m[0]*.45);k=ok.astype(np.float32)[...,None];P=w//8;pad=lambda a:cv2.copyMakeBorder(a,0,0,P,P,cv2.BORDER_WRAP);x=rgb.astype(np.float32)
     n=np.zeros_like(x);t=np.zeros((h,w,1),np.float32)
