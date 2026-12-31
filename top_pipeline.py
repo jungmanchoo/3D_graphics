@@ -355,6 +355,76 @@ def groups(A):
     return {k: np.array(v) for k, v in out.items()}
 
 
+def _pierced(x, e, F, lo, hi, start, items, cell, base, dims, count):
+    for i in range(len(e)):
+        p, q = e[i, 0], e[i, 1]; seen = 0
+        g0 = [int((min(x[p, k], x[q, k]) - base[k]) / cell) for k in range(3)]; g1 = [int((max(x[p, k], x[q, k]) - base[k]) / cell) for k in range(3)]
+        for a in range(g0[0], g1[0] + 1):
+            for b in range(g0[1], g1[1] + 1):
+                for c in range(g0[2], g1[2] + 1):
+                    g = (a * dims[1] + b) * dims[2] + c
+                    for m in range(start[g], start[g + 1]):
+                        t = items[m]; u, v, w = F[t, 0], F[t, 1], F[t, 2]
+                        if p == u or p == v or p == w or q == u or q == v or q == w: continue
+                        # 여러 칸에 걸친 짝은 겹치는 상자의 첫 칸에서 한 번만 센다
+                        own = True
+                        for k, now in ((0, a), (1, b), (2, c)):
+                            l = max(min(x[p, k], x[q, k]), lo[t, k])
+                            if l > min(max(x[p, k], x[q, k]), hi[t, k]) or int((l - base[k]) / cell) != now: own = False; break
+                        if not own: continue
+                        ux, uy, uz = x[v, 0] - x[u, 0], x[v, 1] - x[u, 1], x[v, 2] - x[u, 2]; wx, wy, wz = x[w, 0] - x[u, 0], x[w, 1] - x[u, 1], x[w, 2] - x[u, 2]
+                        nx, ny, nz = uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx
+                        d0 = (x[p, 0] - x[u, 0]) * nx + (x[p, 1] - x[u, 1]) * ny + (x[p, 2] - x[u, 2]) * nz; d1 = (x[q, 0] - x[u, 0]) * nx + (x[q, 1] - x[u, 1]) * ny + (x[q, 2] - x[u, 2]) * nz
+                        if d0 * d1 >= 0: continue
+                        r = d0 / (d0 - d1); sx, sy, sz = x[p, 0] + (x[q, 0] - x[p, 0]) * r, x[p, 1] + (x[q, 1] - x[p, 1]) * r, x[p, 2] + (x[q, 2] - x[p, 2]) * r; plus = minus = True
+                        for m0, m1 in ((u, v), (v, w), (w, u)):
+                            ex, ey, ez = x[m1, 0] - x[m0, 0], x[m1, 1] - x[m0, 1], x[m1, 2] - x[m0, 2]; fx, fy, fz = sx - x[m0, 0], sy - x[m0, 1], sz - x[m0, 2]
+                            z = (ey * fz - ez * fy) * nx + (ez * fx - ex * fz) * ny + (ex * fy - ey * fx) * nz; plus &= z >= 0; minus &= z <= 0
+                        if plus or minus: seen += 1
+        count[i] = seen
+
+
+def _boxes(lo, hi, base, cell, dims, start, items):
+    """삼각형이 걸친 칸마다 번호를 적는다"""
+    for step in range(2):
+        at = start.copy()
+        for t in range(len(lo)):
+            for a in range(int((lo[t, 0] - base[0]) / cell), int((hi[t, 0] - base[0]) / cell) + 1):
+                for b in range(int((lo[t, 1] - base[1]) / cell), int((hi[t, 1] - base[1]) / cell) + 1):
+                    for c in range(int((lo[t, 2] - base[2]) / cell), int((hi[t, 2] - base[2]) / cell) + 1):
+                        g = (a * dims[1] + b) * dims[2] + c
+                        if step: items[at[g]] = t; at[g] += 1
+                        else: start[g + 1] += 1
+        if not step:
+            for g in range(1, len(start)): start[g] += start[g - 1]
+            if start[-1] > len(items): return start[-1]
+    return start[-1]
+
+
+if njit: _pierced, _boxes = njit(cache=True)(_pierced), njit(cache=True)(_boxes)
+
+
+def pierced(x, e, F, cell=.02):
+    """천끼리 뚫고 지나간 곳: 실(e)마다 자기와 이어지지 않은 삼각형(F)을 몇 개 지나가는지 센다. 공간을 2cm 칸으로 나눠 가까운 것만 본다"""
+    base = x.min(0) - 1e-6; dims = ((x.max(0) - base) / cell).astype(np.int64) + 2; T_ = x[F]; lo, hi = T_.min(1), T_.max(1); items = np.zeros(len(F) * 12, np.int64)
+    while True:
+        start = np.zeros(int(np.prod(dims)) + 1, np.int64); need = _boxes(lo, hi, base, cell, dims, start, items)
+        if need <= len(items): break
+        items = np.zeros(int(need) + 1, np.int64)
+    count = np.zeros(len(e), np.int64); _pierced(x, e, F, lo, hi, start, items, cell, base, dims, count); return count
+
+
+def untie(x, e, F, link, heat, zone):
+    """소매와 옆구리처럼 천끼리 뚫은 곳을 푼다: 뚫은 곳 둘레의 두 줄만 이웃의 가운데로 조금씩 옮겨 편다. 길이와 몸에 닿는 것은 부르는 쪽에서 되돌린다
+    zone: 겨드랑이 둘레의 점. 손목에 쌓인 긴 소매까지 펴면 소매 끝이 가늘게 오그라든다"""
+    c = pierced(x, e, F) * zone[e].any(1); h = np.zeros(len(x)); h[e[c > 0].ravel()] = 1
+    for _ in range(2): h = np.maximum(h, link @ h > 0)
+    h *= zone
+    heat[:] = np.maximum(heat * .85, h) * (heat * .85 + h > .05)
+    for _ in range(3): x += (heat * .5)[:, None] * (link @ x - x)
+    return int(c.sum())
+
+
 def drape(A, bv, bn, x, cuffs, spec=None, steps=170, sweeps=12):
     e, rest, kind = A["e"], A["rest"], A["kind"]; bend = np.where(A["rib"][e].all(1), .8, .3); n = len(x); tree = cKDTree(bv); C = colors(e, n)
     pick = lambda c, w: np.choose(kind[c], [np.full(len(c), w[0]), np.full(len(c), w[1]), np.minimum(bend[c], 1) * w[2], np.full(len(c), w[3]), np.full(len(c), w[4])])      # 늘어남 / 눌림을 되돌리는 세기: 실선, 대각선, 굽힘
@@ -380,10 +450,18 @@ def drape(A, bv, bn, x, cuffs, spec=None, steps=170, sweeps=12):
         v = (x - p) / h; v[k] *= .55; sp = np.linalg.norm(v, axis=1); v *= np.minimum(1, 1.5 / np.maximum(sp, 1e-9))[:, None]
     # 마무리: 잰 치수와 실측의 차이를 그 부위 실 길이에 되먹여, 0.05cm 안으로 맞을 때까지
     span = groups(A) if spec else {}; best = (9, x.copy()); r0 = fast[id(fine)] if fast else None
+    F = A["phys"][A["f"]]; F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0])]; wire = np.unique(np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), 1), axis=0); heat = np.zeros(n); tied = 1; zone = np.zeros(n, bool)
+    for k, i in A["pid"].items(): zone[i] = k[2] <= 14 if k[0] == "a" else 3 <= k[-2] <= RA + 8 and min(k[-1], NC - k[-1]) <= 10
+    keep = np.concatenate(list(span.values())) if span else []
+    link = coo_matrix((np.ones(2 * len(wire)), (np.r_[wire[:, 0], wire[:, 1]], np.r_[wire[:, 1], wire[:, 0]])), shape=(n, n)).tocsr(); link = diags(1 / np.maximum(np.asarray(link.sum(1)).ravel(), 1)) @ link
     for t in range(420):
+        if tied and t < 200 or t % 10 == 9:
+            tied = untie(x, wire, F, link, heat, zone)
+            if fast: near = (heat[r0[0]] > .3) | (heat[r0[1]] > .3); near[keep] = False; r0[4][near] = 0      # 푼 자리의 실은 줄어든 채로 둔다. 다시 펴면 또 뚫는다
         solve(12, fine); hit()
         if spec and t % 10 == 9 and t >= 19:
             got = measure(A, x); bad = max(abs(got[k] - spec[k]) for k in span)
+            bad += .05 * ((pierced(x, wire, F) * zone[wire].any(1)).sum() > 10)      # 뚫린 곳이 남은 모양은 뒤로 미룬다
             if bad < best[0] - .005: best = (bad, x.copy())
             if bad < TOL: break
             if fast:

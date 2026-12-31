@@ -106,3 +106,11 @@ def test_top_from_closed_sleeves(tmp_path):
     for plaid in (True, False):
         shirt(plaid).save(tmp_path / "a.png"); views = T.photo_views(tmp_path / "a.png", q); c = T.cloth_patch(views, q)
         assert len(views) == 2 and all(v.get("guess") for v in views) and (c["score"] > T.PATTERN) == plaid
+
+
+def test_pierced_counts_crossings():
+    """서로 엇갈린 삼각형 두 장은 세고, 떨어뜨리면 세지 않는다"""
+    import top_pipeline as T
+    x = np.array([[0, 0, 0], [.03, 0, 0], [0, .03, 0], [.008, .008, -.01], [.008, .008, .01], [.05, .05, .01]]); F = np.array([[0, 1, 2], [3, 4, 5]]); e = np.array([[0, 1], [1, 2], [0, 2], [3, 4], [4, 5], [3, 5]])
+    assert T.pierced(x, e, F)[3] == 1
+    x[3:] += [0, 0, .05]; assert T.pierced(x, e, F).sum() == 0
