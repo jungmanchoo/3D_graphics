@@ -9,6 +9,7 @@ from PIL import Image
 from scipy import ndimage
 
 W, H = 1024, 1024                                         # 앞판 또는 뒤판 한 장의 크기
+SIDE = .028                                               # 옆선에서 안쪽으로 이만큼(폭의 비율) 들어간 곳부터 쓴다. 가장자리에는 접힌 솔기의 밝은 줄이 있어 앞뒤가 만나는 곳에 흰 줄이 남는다
 
 
 def views(path):
@@ -28,7 +29,24 @@ def body_only(k):
     return o if o.sum() > .9 * k.sum() else k
 
 
-def unwrap(rgb, k):
+def front_line(im, top, l, r, h):
+    """앞 허리선. 펼쳐 찍은 앞 사진에는 앞 허리 위로 뒤 허리의 안쪽이 같이 찍힌다. 양 끝에서 가운데로 처지는 선 가운데, 선을 따라 색이 가장 한결같이 바뀌는 것을 찾는다. 못 찾으면 0"""
+    lab = cv2.cvtColor(im, cv2.COLOR_RGB2LAB).astype(np.float32); G = [[z * d for d in np.gradient(cv2.GaussianBlur(lab[..., c], (0, 0), max(h / 350, 1)))] for c, z in ((0, 1.), (1, 1.5), (2, 1.5))]
+    m, half = (l + r) / 2, (r - l) / 2; u = np.linspace(-.88, .88, 81); x = m + u * half; edge = np.interp(x, np.arange(len(top)), ndimage.uniform_filter1d(top, 9)); best = (0, None)
+    for D in np.arange(.012, .10, .002) * h:
+        for p in (1.5, 2, 2.6, 3.4):
+            add = D * (1 - np.abs(u) ** p); y = edge + add; on = add > .008 * h
+            if on.mean() < .55: continue
+            dy = np.gradient(y, x); n = np.hypot(dy, 1); v = np.stack([(ndimage.map_coordinates(gy, [y, x], order=1) - dy * ndimage.map_coordinates(gx, [y, x], order=1)) / n for gy, gx in G], -1); a = np.array([v[j][on[j]].mean(0) for j in np.array_split(np.arange(81), 9) if on[j].any()]); size = np.linalg.norm(a, axis=1, keepdims=True); d = (a / (size + .3)).mean(0); d /= np.linalg.norm(d) + 1e-9; t = a @ d; cap = 1.5 * np.median(np.abs(t)); t = np.clip(t, -cap, cap); s = t.mean() - .7 * t.std()
+            if s > best[0]: best = (float(s), (float(D), p))
+    front_line.last = best
+    return np.zeros(len(top)) if best[0] < FRONT else np.maximum(best[1][0] * np.maximum(1 - np.minimum(np.abs((np.arange(len(top)) - m) / half), 1) ** best[1][1], 0) - .003 * h, 0)
+
+
+FRONT = 1.5                                               # 앞 허리선으로 볼 만큼 색이 뚜렷이 바뀌는 정도
+
+
+def unwrap(rgb, k, front=False):
     """윤곽 안쪽을 네모로 편다. 허리와 밑단이 휘어 있어도 위아래 끝이 맞는다"""
     k = body_only(k); h, w = k.shape; rows = np.flatnonzero(k.any(1)); cols = np.flatnonzero(k.any(0)); near = ndimage.distance_transform_edt(~ndimage.binary_erosion(k, iterations=4), return_distances=False, return_indices=True); im = rgb[near[0], near[1]]
     top = np.interp(np.arange(w), cols, np.argmax(k[:, cols], 0)); low = np.interp(np.arange(w), cols, h - 1 - np.argmax(k[::-1][:, cols], 0))
@@ -36,16 +54,17 @@ def unwrap(rgb, k):
     # 허리는 가운데가 파이고 밑단은 둥글다. 맨 위와 맨 아래의 좁은 줄은 가장 가까운 온전한 줄의 폭을 쓴다
     wide = r - l; a = int(np.argmax(wide > .97 * np.median(wide[: max(4, len(rows) // 12)]))); b = len(rows) - 1 - int(np.argmax(wide[::-1] > .985 * wide[-len(rows) // 6:].max())); s = max(3, h // 60)
     l[:a], r[:a], l[b:], r[b:] = l[a], r[a], l[b], r[b]; l, r = (ndimage.gaussian_filter1d(q, s, mode="nearest") for q in (l, r))
+    if front: top = top + front_line(im, top, l[0], r[0], h)
     v, u = np.mgrid[:H, :W].astype(float); v /= H - 1; u /= W - 1; y = rows[0] + v * (rows[-1] - rows[0])
     for _ in range(3):
-        x = np.interp(y, rows, l) + 3 + u * (np.interp(y, rows, r) - np.interp(y, rows, l) - 6); t, d = np.interp(x, np.arange(w), top) + 3, np.interp(x, np.arange(w), low) - max(4, .009 * h); y = t + v * (d - t)
+        L, R = np.interp(y, rows, l), np.interp(y, rows, r); g = 3 + SIDE * (R - L); x = L + g + u * (R - L - 2 * g); t, d = np.interp(x, np.arange(w), top) + 3, np.interp(x, np.arange(w), low) - max(4, .009 * h); y = t + v * (d - t)
     return cv2.remap(im, x.astype(np.float32), y.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
 def process(image, spec, out):
     """상품 사진 -> 무늬 그림(jpg). 돌려주는 것은 화면이 재단할 치수(둘레 cm)"""
     from pants_pipeline import clean_edge
-    v = views(image); a = np.hstack([unwrap(*v[0]), unwrap(*v[-1])]); Image.fromarray(a).save(out, "JPEG", quality=92)
+    v = views(image); a = np.hstack([unwrap(*v[0], True), unwrap(*v[-1])]); Image.fromarray(a).save(out, "JPEG", quality=92)
     return cut(spec)
 
 

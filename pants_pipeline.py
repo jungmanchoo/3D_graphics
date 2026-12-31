@@ -211,12 +211,21 @@ def photo_views(path, crotch=None):
         hemrow = b0 + max(0, int(np.argmax(wd >= .99 * wd.max())) - 2)   # 기울어진 밑단: 바깥 모서리 위에서 폭을 고정
         ed[hemrow:] = ed[hemrow]; ed[:int(.012 * h)] = ed[int(.012 * h)]
         out.append(dict(img=fill, ed=ed, cr=cr, h=h, mask=k))
+    for q in out: level_waist(q)
     f = out[0]; h, cr, e = f["h"], f["cr"], f["ed"]
     leg = lambda y: (e[y, 1] - e[y, 0] + e[y, 3] - e[y, 2]) / 2
     rs = min(.3, cr / h)
     ratio = dict(rise=rs, waist=np.ptp(e[int(.015 * h)]) / h, hip=np.ptp(e[int(.68 * rs * h)]) / h, thigh=leg(int((rs + .03) * h)) / h,
                  hem=leg(int(.95 * h)) / h)
     return out, ratio
+
+
+def level_waist(q):
+    """허리선을 반듯하게 편다. 펼쳐 찍은 앞 허리는 가운데가 처져 있다. 처진 채로 네모나게 붙이면 그 위의 빈 곳이 둘레의 색으로 늘어나, 앞에 뒤 허리가 달리고 단추가 풀린 것처럼 보인다
+    처진 만큼을 허리에서 엉덩이까지 조금씩 끌어올려 채운다"""
+    k, h, w = q["mask"], q["h"], q["mask"].shape[1]; e = q["ed"][int(.03 * h)]; a, b = int(e[0] + .03 * w), int(e[3] - .03 * w); hi = np.where(k.any(0), np.argmax(k, 0), 0).astype(float)
+    n = max(5, (b - a) // 13) | 1; t = ndimage.gaussian_filter1d(ndimage.median_filter(hi[a:b], n, mode="nearest"), n / 6, mode="nearest"); top = np.interp(np.arange(w), np.arange(a, b), np.maximum(t, 0)) + .009 * h      # 벨트 고리처럼 위로 솟은 것은 따라가지 않는다
+    yy, xx = np.mgrid[:h, :w].astype(np.float32); src = yy + top[None] * np.clip(1 - yy / (.32 * h), 0, 1); q["img"] = cv2.remap(q["img"], xx, src.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE); q["waist"] = float(np.ptp(top) / h),
 
 
 def polar(q, c, th):
