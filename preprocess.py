@@ -83,8 +83,11 @@ def read_sizes(text, kid=False):
         miss = [KO[k] for k in NEED if k not in d]
         if miss:
             raise Reject(f"{n} 사이즈에 {'·'.join(miss)} 실측이 없음: 핏을 판단할 수 없어 만들지 않음")
-        if d["hip"] < d["waist"] * .9 or d.get("hem", 0) > d.get("thigh", 99) * 1.6:
+        if d["hip"] <= d["waist"] or d.get("hem", 0) > d.get("thigh", 99) * 1.6:
             notes.append(f"확인 필요: {n} 사이즈의 부위별 비율이 이상함")
+    low = [n for n, d in sizes.items() if d.get("rise", 99) < d["length"] * .25]   # 성인 바지 25벌로 정한 임시 기준. 밑위가 짧으면 허리가 골반에 걸려 작게 나온다
+    if low and not kid:
+        notes.append(f"확인 필요: 밑위가 총장의 25%보다 짧음({'·'.join(low)})")
     est = [KO[k] for k in RANGE if any(k not in d for d in sizes.values())]
     if est:
         notes.append(f"{'·'.join(est)} 실측이 없어 사진 비율로 추정")
@@ -281,6 +284,8 @@ def prepare(folder, out):
         raise Reject("사진 1장 또는 front.jpg/back.jpg가 필요함")
     fabric, n2 = read_fabric(info); cloth, n3 = read_cloth(info, fabric); n2 = n2 + n3; out = Path(out); out.mkdir(parents=True, exist_ok=True)
     image = out / f"{folder.name}.png"; notes += n2 + prepare_photo(files, image, top)
-    st = info.get("max_stretch_pct")
-    return dict(id=folder.name, name=info.get("name") or folder.name, gender=g, sizes=sizes, fabric=fabric, cloth=cloth, stretch=st, kind="top" if top else "pants", closeup=str(close.resolve()) if close else None, closeup_cm=float(info.get("fabric_cm", 8)),
+    st = info.get("max_stretch_pct"); w = None if top else info.get("waist_banding") or None
+    if w not in (None, "전체", "일부", "없음"): raise Reject(f"waist_banding은 전체, 일부, 없음 중 하나여야 함: {w}")
+    if w == "일부": notes.append("허리 일부만 고무줄: 늘어나는 정도를 몰라 고무줄 없이 계산")
+    return dict(**({"band": True} if w == "전체" else {}), id=folder.name, name=info.get("name") or folder.name, gender=g, sizes=sizes, fabric=fabric, cloth=cloth, stretch=st, kind="top" if top else "pants", closeup=str(close.resolve()) if close else None, closeup_cm=float(info.get("fabric_cm", 8)),
                 material=info.get("material", ""), note=info.get("note", ""), image=str(image.resolve()), notes=notes)

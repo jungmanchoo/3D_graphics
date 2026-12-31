@@ -71,6 +71,39 @@ def test_size_tables():
             read_sizes(bad)
 
 
+def test_odd_sizes_need_review():
+    bad = lambda row, **k: [x for x in read_sizes("사이즈,허리,엉덩이,밑위,총장\n" + row, **k)[1] if "확인 필요" in x]
+    assert not bad("S,38,51,28,104") and not bad("S,38,51,26,104")      # 정상, 딱 25%
+    assert bad("S,38,38,28,104")                                        # 엉덩이가 허리와 같음
+    assert "(S)" in bad("S,38,51,25.9,104\nM,40,53,28,105")[0]          # 밑위가 짧은 사이즈만 적는다
+    assert not bad("120,26,36,15,70", kid=True)                         # 밑위 기준은 성인 바지로 정했으므로 아동은 제외
+
+
+def test_waist_only():
+    fits = lambda *x: [dict(waist=dict(ease=w), hip=dict(ease=h)) for w, h in x]
+    assert "9.0cm" in P.waist_only(fits((-24.7, .4), (-9, 10.4)), "여자")
+    assert not P.waist_only(fits((-10, 2), (3, 14)), "여자")             # 큰 사이즈는 맞음
+    assert not P.waist_only(fits((-30, -12), (-20, -4)), "여자")          # 엉덩이도 작음: 그냥 작은 옷
+    assert not P.waist_only(fits((-14, 6), (-4.1, 17)), "여자")           # 조금만 부족함
+    assert not P.waist_only(fits((-9, 5)), "여자")                        # 한 사이즈로는 알 수 없음
+
+
+def test_waist_only_is_held(shop):
+    d, st, body, run, log = shop; (d / "size.txt").write_text(HEAD + S.replace("38", "29", 1) + M.replace("40.5", "30")); run()
+    p = st.product("a"); assert p["state"] == "review" and not p["active"] and "허리만" in p["message"]
+
+
+def test_waist_banding(shop):
+    d, st, body, run, log = shop; info = json.loads((d / "product.json").read_text())
+    def put(w): (d / "product.json").write_text(json.dumps(dict(info, waist_banding=w))); return run()
+    (d / "size.txt").write_text(HEAD + S.replace("38", "29", 1) + M.replace("40.5", "30")); r = put("없음")
+    assert r["built"] == 2 and st.product("a")["state"] == "review"            # 고무줄이 없으면 전처럼 확인 필요
+    r = put("일부"); assert r["built"] == 0 and st.product("a")["state"] == "review"          # 일부만 고무줄이면 아직 고무줄 없이 만든다
+    r = put("전체"); assert r["built"] == 2 and st.product("a")["state"] == "active" and "허리 고무줄" in log[-2]
+    assert abs(P.get(st, "a", "M", body)["fit"]["waist"]["garment"] - 60) < .11      # 핏에는 늘어나기 전 치수를 적는다
+    put("모름"); assert st.product("a")["state"] == "failed"
+
+
 def test_fabric():
     assert read_fabric(dict(name="와이드 데님", material="면 100%"))[0] == "denim" and read_fabric(dict(material="폴리에스터 65"))[0] == "poly"
     assert read_fabric({})[1]

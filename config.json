@@ -31,6 +31,13 @@
       "height": 130,
       "weight": 28,
       "age": 0.33
+    },
+    {
+      "id": "m",
+      "label": "남자 175/72",
+      "gender": 0,
+      "height": 175,
+      "weight": 72
     }
   ]
 }
