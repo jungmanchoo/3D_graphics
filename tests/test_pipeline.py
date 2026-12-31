@@ -74,3 +74,17 @@ def test_size_tables():
 def test_fabric():
     assert read_fabric(dict(name="와이드 데님", material="면 100%"))[0] == "denim" and read_fabric(dict(material="폴리에스터 65"))[0] == "poly"
     assert read_fabric({})[1]
+
+
+def test_missing_sizes_are_estimated():
+    """엉덩이나 허벅지, 상의 밑단이 없으면 계산하고 추정이라고 적는다. 허벅지도 엉덩이도 없으면 만들지 않는다"""
+    from preprocess import read_top_sizes
+    full = read_sizes(HEAD + M)[0]["M"]
+    head, row = "사이즈\t허리단면\t{}\t밑위\t밑단단면\t총장\n", "M\t40.5\t{}\t29.2\t22\t105.5\n"
+    for have, miss, v in (("허벅지단면", "hip", 33.7), ("엉덩이단면", "thigh", 53.5)):
+        d, notes = read_sizes(head.format(have) + row.format(v))
+        assert abs(d["M"][miss] - full[miss]) < 3 and any("추정" in n for n in notes)
+    with pytest.raises(Reject):
+        read_sizes("사이즈\t허리단면\t밑위\t총장\nM\t40.5\t29.2\t105.5\n")
+    top = "사이즈\t총장\t어깨\t가슴\t소매\nM\t70\t50\t56\t60\n"
+    assert read_top_sizes(top, name="오버핏 티셔츠")[0]["M"]["hem"] == 56 and read_top_sizes(top, name="로고 맨투맨")[0]["M"]["hem"] == 44.2
