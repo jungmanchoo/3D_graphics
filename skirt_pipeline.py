@@ -61,10 +61,33 @@ def unwrap(rgb, k, front=False):
     return cv2.remap(im, x.astype(np.float32), y.astype(np.float32), cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
 
-def process(image, spec, out):
+def calm(a):
+    """옆선 가까이를 안쪽 천으로 바꾼다. 밑단의 모서리는 사진에서 말려 올라가 있어, 펴면 천이 늘어나고 옆솔기의 단추나 트임이 앞뒤가 만나는 곳에 몰린다. 허리 쪽은 주머니가 걸쳐 있어 그대로 둔다"""
+    h, w = a.shape[:2]; v, u = np.mgrid[:h, :w].astype(np.float32); u /= w - 1; e = np.minimum(u, 1 - u); L = cv2.GaussianBlur(cv2.cvtColor(a, cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), 3); r = np.gradient(L, axis=0) / np.median(L); n = int(2 * EDGE * w); r = np.maximum(np.abs(r[:, 8:n].mean(1)), np.abs(r[:, w - n:-8].mean(1))); busy = np.flatnonzero(r[int(.25 * h):int(.84 * h)] > max(2.5 * np.median(r), .0024)); v0 = max(.3, .25 + (busy.max() + 1) / h + .02 if len(busy) else 0)      # 옆선에 걸친 주머니보다 아래에서만 바꾼다
+    k = np.clip((v / h - v0) / .1, 0, 1); calm.last = v0; m = e + k * np.maximum(2 * (EDGE - e), 0); x = np.where(u < .5, m, 1 - m) * (w - 1)
+    return cv2.remap(a, x.astype(np.float32), v, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+EDGE = .11
+PLEATS = 26                                               # 화면(skirt.js의 makePleats)이 접는 주름의 수. 그림의 주름을 여기에 맞춘다
+
+
+def pleated(a):
+    """주름치마: 허리단과 요크만 사진을 쓰고, 그 아래는 깨끗한 천에 주름을 새로 그린다. 사진 속 주름은 화면이 접는 자리와 어긋나 두 겹으로 겹쳐 보인다"""
+    h, w = a.shape[:2]; f = a.astype(np.float32); y0, y1 = int(.45 * h), int(.85 * h); n = w // PLEATS; best = None
+    for x in range(0, w - n, 6):                          # 주름 한 칸 폭의 천 가운데 가장 고른 곳을 고른다
+        p = f[y0:y1, x:x + n // 2].mean(2); s = p.mean(0).std() + p.std() * .3
+        if best is None or s < best[0]: best = s, x
+    p = f[y0:y1, best[1]:best[1] + n // 2]; fine = p - cv2.GaussianBlur(p, (0, 0), n / 6) + np.median(p, (0, 1)); t = np.concatenate([fine, fine[:, ::-1]], 1); t = np.concatenate([t, t[::-1]], 0); cloth = np.tile(t, (h // len(t) + 1, w // t.shape[1] + 1, 1))[:h, :w]
+    q = (np.arange(w) / w * PLEATS) % 1; light = 1 + .05 * q - .30 * np.exp(-((q - .93) / .05) ** 2) + .10 * np.exp(-((q - .82) / .03) ** 2)      # 접힌 등은 살짝 밝고, 접혀 들어간 골은 어둡다
+    v = np.arange(h) / h; deep = np.clip((v - .16) / .1, 0, 1)[:, None, None]; new = cloth * (1 + (light[None, :, None] - 1) * deep); k = np.clip((v - .14) / .05, 0, 1)[:, None, None]; tone = np.median(f[int(.2 * h):int(.4 * h)], (0, 1)) / np.maximum(np.median(cloth, (0, 1)), 1)
+    return np.clip(f * (1 - k) + new * np.clip(tone, .8, 1.25) * k, 0, 255).astype(np.uint8)
+
+
+def process(image, spec, out, pleats=False):
     """상품 사진 -> 무늬 그림(jpg). 돌려주는 것은 화면이 재단할 치수(둘레 cm)"""
     from pants_pipeline import clean_edge
-    v = views(image); a = np.hstack([unwrap(*v[0], True), unwrap(*v[-1])]); Image.fromarray(a).save(out, "JPEG", quality=92)
+    v = views(image); a = np.hstack([calm(unwrap(*v[0], True)), calm(unwrap(*v[-1]))]); a = pleated(a) if pleats else a; Image.fromarray(a).save(out, "JPEG", quality=92)
     return cut(spec)
 
 
