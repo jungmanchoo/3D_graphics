@@ -77,6 +77,16 @@ python from_db.py --all                                          # 판매 중인
 python pipeline.py --store store_db sync --products products_db   # 이어서 3D 만들기
 ```
 
+새 옷을 찾아 만들고, 착용감을 계산하고, S3에 올리는 것까지 한 번에 하려면 `publish.py`를 씁니다. 이미 한 것은 건너뜁니다. 서버에 켜 두려면 `--watch 10`(분)을 붙입니다.
+
+```bash
+python publish.py --s3 s3://버킷/original/photos                 # 새 옷만 한 번
+python publish.py --s3 s3://버킷/original/photos --ok 상품번호    # "확인 필요"로 멈춘 옷을 눈으로 보고 올리기
+python publish.py --s3 ./미리보기 --ok all                        # 목록이 든 폴더에 올려 보기
+```
+
+폴더에 올려 볼 때는 `3d/products.json`, `3d/fitting.json`, `3d/out/items.json`, `3d/out/comfort.json`을 먼저 넣어 둡니다.
+
 `.env`에 `DATABASE_URL`(읽기 전용 계정이면 좋다)을 적는다. DB의 사진 주소가 `/photos/...`처럼 앞부분 없이 저장되어 있으면 `PHOTO_BASE=https://주소`도 적는다.
 필수 치수나 앞면 사진이 없는 옷, 아직 만들 수 없는 옷은 건너뛰고 까닭을 알린다. 추정한 치수는 `product.json`의 `estimated`에 남는다. 색이 여럿이면 색마다 폴더를 만든다.
 
@@ -153,6 +163,7 @@ python pipeline.py serve      # http://127.0.0.1:8002/fit?product=regular&size=M
 | `pipeline.py` | 변경 감지, 버전 저장, 명령 |
 | `preprocess.py` | 사진·치수·소재 전처리 |
 | `from_db.py` | 서비스 DB의 상품을 3D 입력 폴더로 바꾸기 |
+| `publish.py` | 새 옷을 만들고 착용감을 계산해 S3에 올리기 |
 | `pants_pipeline.py` | 2D 사진 → 3D 바지, 뼈대 연결, 치수 검사 |
 | `top_pipeline.py` | 옷본 → 꿰매기 → 중력 계산으로 3D 상의 |
 | `skirt_pipeline.py` | 치마의 무늬 그림과 재단 치수. 화면이 치수대로 재단한다 |

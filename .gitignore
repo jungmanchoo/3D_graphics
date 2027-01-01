@@ -27,3 +27,6 @@ lag.db
 # 후드 만들기에 받는 외부 코드와 결과
 third_party/
 artifacts/
+
+# publish.py가 만든 3D와 올린 기록
+out_db/
