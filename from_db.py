@@ -24,6 +24,7 @@ PARTS = dict(pants=dict(waist_flat="허리단면", hip_flat="엉덩이단면", f
              top=dict(length="총장", shoulder="어깨", chest_flat="가슴단면", sleeve="소매", hem_flat="밑단단면"),
              skirt=dict(waist_flat="허리단면", hip_flat="엉덩이단면", hem_flat="밑단단면", length="총장"))
 # 상의로 등록되지만 top_pipeline이 아직 만들 수 없는 옷 (README의 한계)
+OUTER_UNSUPPORTED = r"패딩|다운|구스|덕다운|puffer|padded|padding|\bdown\b|인슐레이션|insulat|무스탕|시어링|shearling|퍼\b|\bfur\b|플리스|fleece|쉐르파|sherpa|베스트|\bvest\b|케이프|판초"     # 두께가 있거나 털이 있는 겉옷은 납작해 보인다
 UNSUPPORTED = r"후드|후디|hood|가디건|카디건|cardigan|블라우스|blouse"
 EXT = dict(JPEG=".jpg", PNG=".png", WEBP=".webp")
 
@@ -50,10 +51,10 @@ def connect():
     return db
 
 
-def fetch(db, ids=None):
+def fetch(db, ids=None, review=False):
     """상품마다 dict(id, name, kind, gender, fabric, note, waist_banding, colors, images, sizes). ids가 없으면 판매 중인 바지, 상의, 치마 전부.
     waist_banding(허리 고무줄: 전체/일부/없음) 열이 아직 없는 DB에서는 None이다."""
-    where = "id = any(%s)" if ids else "status = 'selling' and kind::text in ('pants', 'top', 'skirt')"
+    where = "id = any(%s)" if ids else f"status::text in ({"'selling', 'review'" if review else "'selling'"}) and kind::text in ('pants', 'top', 'outer', 'skirt')"
     P = {p["id"]: dict(p, colors=[], images=[], sizes={}) for p in db.execute(
         f"select id::text, name, kind::text, gender::text, fabric, note, to_jsonb(products)->>'waist_banding' waist_banding from products where {where} order by id", [ids] if ids else None)}
     for c in db.execute("select id::text, product_id::text pid, name from product_colors where product_id = any(%s::uuid[]) order by sort_order, id", [list(P)]):
@@ -79,6 +80,9 @@ def shell_fabric(name, text):
 def convert(p):
     """상품 하나 -> (product.json 내용, size.txt 글, 메모). 만들 수 없으면 Reject."""
     kind = p["kind"]
+    if kind == "outer":                                   # 재킷과 점퍼는 상의와 같은 방법으로 만든다
+        if m := re.search(OUTER_UNSUPPORTED, p["name"], re.I): raise Reject(f"아직 만들 수 없는 겉옷: {m[0]}")
+        kind = "top"
     if kind not in PARTS: raise Reject(f"아직 만들 수 없는 옷 종류: {kind}")
     if kind == "top" and (m := re.search(UNSUPPORTED, p["name"], re.I)): raise Reject(f"아직 만들 수 없는 상의: {m[0]}")
     if p["gender"] not in GENDER: raise Reject("성별이 비어 있음")
@@ -173,11 +177,11 @@ def run(products, out, log=print, new=False):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("ids", nargs="*", metavar="상품번호"); ap.add_argument("--all", action="store_true", help="판매 중인 바지, 상의, 치마 전부. 판매가 끝난 옷의 폴더는 지움"); ap.add_argument("--new", action="store_true", help="아직 폴더가 없는 옷만"); ap.add_argument("--out", type=Path, default=ROOT / "products_db"); a = ap.parse_args()
+    ap.add_argument("ids", nargs="*", metavar="상품번호"); ap.add_argument("--all", action="store_true", help="판매 중인 바지, 상의, 치마 전부. 판매가 끝난 옷의 폴더는 지움"); ap.add_argument("--review", action="store_true", help="아직 확인 전(review)인 상품도 함께"); ap.add_argument("--new", action="store_true", help="아직 폴더가 없는 옷만"); ap.add_argument("--out", type=Path, default=ROOT / "products_db"); a = ap.parse_args()
     if bool(a.ids) + a.all + a.new != 1: ap.error("상품번호, --new, --all 중 하나만 쓰세요")
     try: ids = [uuid.UUID(i) for i in a.ids]
     except ValueError: ap.error("상품번호는 products.id(UUID)여야 함")
-    with connect() as db: products = fetch(db, ids)
+    with connect() as db: products = fetch(db, ids, a.review)
     for i in {str(i) for i in ids} - {p["id"] for p in products}: print(f"건너뜀 {i}: DB에 없는 상품")
     made, skipped = run(products, a.out, new=a.new); gone = prune(products, a.out) if a.all else 0
     print(f"\n만든 폴더 {made}개, 건너뜀 {skipped + len(set(ids)) - (len(products) if ids else 0)}개" + (f", 지운 폴더 {gone}개" if a.all else "") + f" -> {a.out}")

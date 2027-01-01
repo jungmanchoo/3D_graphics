@@ -144,7 +144,7 @@ def send(box, out, names, state, log):
 def once(a, log=print):
     py = sys.executable; run = lambda *c: subprocess.run([py, *map(str, c)], cwd=ROOT, check=True)
     work = a.out; work.mkdir(parents=True, exist_ok=True); note = work / "published.json"; state = json.loads(note.read_text()) if note.is_file() else {}; box = Box(a.s3); save = lambda: note.write_text(json.dumps(state)); t0 = time.time()
-    if not a.no_db: run("from_db.py", "--new", "--out", a.products)
+    if not a.no_db: run("from_db.py", "--new", *(["--review"] if a.review else []), "--out", a.products)
     linked = box.get("3d/products.json", work)["products"]; todo = fresh(a.products, linked, work / "todo", a.again or bool(a.person), a.only.split(",") if a.only else (), a.both)
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8")); cfg["bodies"] = bodies = [person(a.person)] if a.person else [b for b in cfg["bodies"] if b["id"] in SEX]; (work / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")      # 아동 체형은 아직 사이트에 없다
     pipe = ("pipeline.py", "--store", a.store, "--config", work / "config.json")
@@ -178,7 +178,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--s3", required=True, help="s3://버킷/original/photos"); ap.add_argument("--watch", type=float, metavar="분"); ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2)); ap.add_argument("--ok", default="", help="눈으로 확인한 상품번호(쉼표로). all이면 확인 필요인 옷을 모두 올림"); ap.add_argument("--again", action="store_true", help="이미 사이트에 다른 3D가 있는 상품도 새로 만들어 바꿈"); ap.add_argument("--skip", default="", help="올리지 않을 상품번호(쉼표로)")
     ap.add_argument("--person", metavar="z:f:167:57:84:70:92", help="이 치수의 몸을 만들어 옷을 입힘. 글자:성별:키:몸무게:가슴:허리:엉덩이"); ap.add_argument("--member", metavar="이메일", help="이 회원이 저장한 치수로 몸을 만듦. --watch와 함께 쓰면 체형을 다시 잴 때마다 새로 만듦"); ap.add_argument("--only", default="", help="이 상품번호만(쉼표로)"); ap.add_argument("--both", action="store_true", help="남성 옷과 여성 옷을 가리지 않고 입힘")
-    ap.add_argument("--no-db", action="store_true", help="products 폴더에 있는 옷만"); ap.add_argument("--no-comfort", action="store_true")
+    ap.add_argument("--review", action="store_true", help="DB에서 아직 확인 전인 상품도 만듦"); ap.add_argument("--no-db", action="store_true", help="products 폴더에 있는 옷만"); ap.add_argument("--no-comfort", action="store_true")
     ap.add_argument("--products", type=Path, default=ROOT / "products_db"); ap.add_argument("--store", type=Path, default=ROOT / "store_db"); ap.add_argument("--out", type=Path, default=ROOT / "out_db"); a = ap.parse_args()
     a.products, a.store, a.out = (p.resolve() for p in (a.products, a.store, a.out))
     if a.member: a.person = "z"
