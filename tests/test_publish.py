@@ -71,3 +71,26 @@ def test_치마_사이즈_이름도_줄인다(tmp_path):
     D = dict(products=[], skirts=[dict(id=A, g=["f"], sizes=["S-25", "M-27"], cut={"S-25": 1, "M-27": 2})], items={f"f/{A}_S-25": {}, f"f/{A}_M-27": {}})
     (tmp_path / "items.json").write_text(json.dumps(D), encoding="utf-8"); D = U.tidy(tmp_path)
     assert D["skirts"][0]["sizes"] == ["S", "M"] and D["skirts"][0]["cut"] == {"S": 1, "M": 2} and set(D["items"]) == {f"f/{A}_S", f"f/{A}_M"}
+
+
+def test_under_photos_come_from_storage(tmp_path):
+    """GitHub에 없는 받쳐 입는 바지 사진은 올려 둔 곳에서 받고, 이미 있으면 건드리지 않는다."""
+    import publish as U
+    at = tmp_path / "under"; src = tmp_path / "box/3d/under"
+    for d in ("adult", "big", "kid"): (at / d).mkdir(parents=True); (src / d).mkdir(parents=True)
+    (src / "adult/front.png").write_bytes(b"new"); (src / "adult/back.png").write_bytes(b"back"); (at / "adult/front.png").write_bytes(b"mine"); L = []
+    U.under(U.Box(str(tmp_path / "box")), at, L.append)
+    assert (at / "adult/front.png").read_bytes() == b"mine" and (at / "adult/back.png").read_bytes() == b"back"
+    assert not (at / "big/front.png").exists() and sum("없음" in x for x in L) == 2 and not list(at.rglob("*.tmp"))
+
+
+def test_near_keeps_the_sizes_the_site_recommends(tmp_path):
+    """손님 몸에는 맞는 사이즈부터 정한 개수만 만든다. 받아 둔 원본 치수표는 그대로다."""
+    import json, publish as U
+    src = tmp_path / "src"; todo = tmp_path / "todo"; todo.mkdir(); L = []
+    def put(n, kind, name, text): (src / n).mkdir(parents=True); (src / n / "product.json").write_text(json.dumps(dict(name=name, category=kind))); (src / n / "size.txt").write_text(text); (todo / n).symlink_to(src / n, target_is_directory=True)
+    put("a", "top", "shirt", "사이즈\t총장\t어깨\t가슴단면\t소매\n" + "".join(f"{z}\t70\t46\t{c}\t60\n" for z, c in (("S", 48), ("M", 51), ("L", 54), ("XL", 57))))
+    put("b", "pants", "slacks", "사이즈\t허리단면\t엉덩이단면\t밑위\t허벅지단면\t밑단단면\t총장\n" + "".join(f"{z}\t{w}\t{w + 14}\t30\t32\t22\t104\n" for z, w in (("S", 34), ("M", 37), ("L", 40), ("XL", 43))))
+    who = dict(chest=89., waist=74., hip=94.); U.near(todo, who, 2, L.append); rows = lambda p: [x.split("\t")[0] for x in p.read_text().splitlines()[1:]]
+    assert rows(todo / "a/size.txt") == ["M", "L"] and rows(todo / "b/size.txt")[0] in ("S", "M") and "M" in rows(todo / "b/size.txt") and len(rows(src / "a/size.txt")) == 4
+    assert min(("S", "M", "L", "XL"), key=lambda z: U.score("top", True, dict(chest=dict(S=48, M=51, L=54, XL=57)[z]), who)) == "L"      # 겉옷은 8cm 더 넉넉해야 한다
