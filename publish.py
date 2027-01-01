@@ -149,10 +149,23 @@ def send(box, out, names, state, log):
     return n
 
 
+def under(box, at=ROOT / "under", log=print):
+    """상의는 바지 위에 만든다. 받쳐 입는 바지의 사진은 저작권 때문에 GitHub에 없으니, 없으면 3d/under/에서 받는다."""
+    for name in ("adult/front.png", "adult/back.png", "big/front.png", "kid/front.png"):
+        f = at / name
+        if f.is_file(): continue
+        t = f.with_suffix(".tmp"); src = f"{box.at}/3d/under/{name}"
+        if box.s3: ok = subprocess.run(["aws", "s3", "cp", "--only-show-errors", src, str(t)], capture_output=True).returncode == 0
+        else: ok = Path(src).is_file() and bool(shutil.copy(src, t))
+        if ok: os.replace(t, f); log(f"받음   받쳐 입는 바지 사진 {name}")
+        else: t.unlink(missing_ok=True); log(f"없음   받쳐 입는 바지 사진 {name}: 상의를 만들지 못할 수 있음")
+
+
 def once(a, log=print):
     py = sys.executable; run = lambda *c: subprocess.run([py, *map(str, c)], cwd=ROOT, check=True)
     work = a.out; work.mkdir(parents=True, exist_ok=True); note = work / "published.json"; state = json.loads(note.read_text()) if note.is_file() else {}; box = Box(a.s3); save = lambda: note.write_text(json.dumps(state)); t0 = time.time()
     if not a.no_db: run("from_db.py", "--new", *(["--review"] if a.review else []), "--out", a.products)
+    under(box, log=log)
     linked = box.get("3d/products.json", work)["products"]; todo = fresh(a.products, linked, work / "todo", a.again or bool(a.person), a.only.split(",") if a.only else (), a.both)
     cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8")); cfg["bodies"] = bodies = [person(a.person)] if a.person else [b for b in cfg["bodies"] if b["id"] in SEX]; (work / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")      # 아동 체형은 아직 사이트에 없다
     pipe = ("pipeline.py", "--store", a.store, "--config", work / "config.json")

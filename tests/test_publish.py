@@ -71,3 +71,14 @@ def test_치마_사이즈_이름도_줄인다(tmp_path):
     D = dict(products=[], skirts=[dict(id=A, g=["f"], sizes=["S-25", "M-27"], cut={"S-25": 1, "M-27": 2})], items={f"f/{A}_S-25": {}, f"f/{A}_M-27": {}})
     (tmp_path / "items.json").write_text(json.dumps(D), encoding="utf-8"); D = U.tidy(tmp_path)
     assert D["skirts"][0]["sizes"] == ["S", "M"] and D["skirts"][0]["cut"] == {"S": 1, "M": 2} and set(D["items"]) == {f"f/{A}_S", f"f/{A}_M"}
+
+
+def test_under_photos_come_from_storage(tmp_path):
+    """GitHub에 없는 받쳐 입는 바지 사진은 올려 둔 곳에서 받고, 이미 있으면 건드리지 않는다."""
+    import publish as U
+    at = tmp_path / "under"; src = tmp_path / "box/3d/under"
+    for d in ("adult", "big", "kid"): (at / d).mkdir(parents=True); (src / d).mkdir(parents=True)
+    (src / "adult/front.png").write_bytes(b"new"); (src / "adult/back.png").write_bytes(b"back"); (at / "adult/front.png").write_bytes(b"mine"); L = []
+    U.under(U.Box(str(tmp_path / "box")), at, L.append)
+    assert (at / "adult/front.png").read_bytes() == b"mine" and (at / "adult/back.png").read_bytes() == b"back"
+    assert not (at / "big/front.png").exists() and sum("없음" in x for x in L) == 2 and not list(at.rglob("*.tmp"))
