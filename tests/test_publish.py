@@ -123,3 +123,16 @@ def test_윤곽은_몸통_모양만_바꾸고_팔과_머리는_그대로_둔다(
     o = torso(np.vstack([v, arm]), np.r_[np.ones(len(v)), np.zeros(len(arm))], 1.35, .9, line); n = len(v); at = np.abs(v[:, 1] - 1.05) < .005
     assert np.allclose(o[n:], arm) and np.allclose(o[:n][v[:, 1] > 1.35], v[v[:, 1] > 1.35], atol=1e-3)
     w, d = np.ptp(o[:n][at], 0)[[0, 2]]; assert abs(w / d - 33 / 18) < .05      # 사진의 납작한 정도를 따른다
+
+
+def test_고른_사이즈를_가운데로_옆_사이즈를_고른다():
+    assert U.around(["S", "M", "L", "XL"], "M") == ["M", "L", "S", "XL"] and U.around(["S", "M"], "M") == ["M", "S"] and U.tidy_size("S(28)") == "S-28"
+
+
+def test_다음_손님에게_앞_손님의_옷이_남지_않는다(tmp_path):
+    p, i, f = lists(); p["products"][A] = dict(garment=A, bodies=["z"]); p["products"][B] = dict(garment=B, bodies=["f", "z"]); p["bodies"].append(dict(id="z", sex="female", heightCm=165)); i["items"] |= {f"z/{A}_M": {}, f"f/{B}_M": {}}
+    i["products"] = [dict(id=A, by=dict(z=["M"]), g="z"), dict(id=B, by=dict(f=["M"], z=["M"]), g="zf")]; i["skirts"] = [dict(id="s", g=["f", "z"]), dict(id="t", g=["z"])]
+    (tmp_path / "3d/out").mkdir(parents=True); (tmp_path / "3d/products.json").write_text(json.dumps(p)); (tmp_path / "3d/out/items.json").write_text(json.dumps(i)); U.forget(U.Box(str(tmp_path)), "z", tmp_path)
+    P, I = (json.loads((tmp_path / "3d" / n).read_text()) for n in ("products.json", "out/items.json"))
+    assert A not in P["products"] and P["products"][B]["bodies"] == ["f"] and "z" not in [b["id"] for b in P["bodies"]] and not [k for k in I["items"] if k[0] == "z"]
+    assert [x["id"] for x in I["products"]] == [B] and I["skirts"] == [dict(id="s", g=["f"])]
