@@ -61,7 +61,7 @@ def test_회원이_저장한_치수를_읽는다(monkeypatch):
     import contextlib, types, from_db
     row = dict(sex="female", height_cm=167.0, weight_kg=57.5, cm=dict(chest_girth=86.0, hip_girth=94.2, inseam=75.0))
     fake = lambda got: lambda: contextlib.nullcontext(types.SimpleNamespace(execute=lambda *_: types.SimpleNamespace(fetchone=lambda: got)))
-    monkeypatch.setattr(from_db, "connect", fake(row)); who = U.member("a@b.c")
+    monkeypatch.setattr(from_db, "connect", fake(row)); who, fit = U.member("a@b.c"); assert fit == "relaxed"
     assert who == "z:f:167:57.5:86::94.2" and U.person(who)["hip"] == 94.2 and "waist" not in U.person(who)
     monkeypatch.setattr(from_db, "connect", fake(None))
     with pytest.raises(ValueError): U.member("a@b.c")
@@ -92,5 +92,15 @@ def test_near_keeps_the_sizes_the_site_recommends(tmp_path):
     put("a", "top", "shirt", "사이즈\t총장\t어깨\t가슴단면\t소매\n" + "".join(f"{z}\t70\t46\t{c}\t60\n" for z, c in (("S", 48), ("M", 51), ("L", 54), ("XL", 57))))
     put("b", "pants", "slacks", "사이즈\t허리단면\t엉덩이단면\t밑위\t허벅지단면\t밑단단면\t총장\n" + "".join(f"{z}\t{w}\t{w + 14}\t30\t32\t22\t104\n" for z, w in (("S", 34), ("M", 37), ("L", 40), ("XL", 43))))
     who = dict(chest=89., waist=74., hip=94.); U.near(todo, who, 2, L.append); rows = lambda p: [x.split("\t")[0] for x in p.read_text().splitlines()[1:]]
-    assert rows(todo / "a/size.txt") == ["M", "L"] and rows(todo / "b/size.txt")[0] in ("S", "M") and "M" in rows(todo / "b/size.txt") and len(rows(src / "a/size.txt")) == 4
+    assert rows(todo / "a/size.txt") == ["M", "L"] and rows(todo / "b/size.txt") == ["M", "L"] and len(rows(src / "a/size.txt")) == 4
     assert min(("S", "M", "L", "XL"), key=lambda z: U.score("top", True, dict(chest=dict(S=48, M=51, L=54, XL=57)[z]), who)) == "L"      # 겉옷은 8cm 더 넉넉해야 한다
+    best = lambda fit: min(("S", "M", "L", "XL"), key=lambda z: U.score("top", False, dict(chest=dict(S=48, M=51, L=54, XL=57)[z]), who, fit))
+    assert [best(x) for x in ("snug", "relaxed", "oversized")] == ["S", "M", "L"]      # 손님이 고른 핏에 따라 달라진다
+
+
+def test_one_size_first_then_the_rest(monkeypatch):
+    """맞는 사이즈 하나를 먼저 올리고 나머지를 만든다. 그사이 새 손님이 재면 앞 손님의 나머지는 만들지 않는다."""
+    import argparse, publish as U
+    ns = lambda **k: argparse.Namespace(**{**dict(person="z:f:163:58:89:74:96", member=None, fit="relaxed", near=3), **k})
+    assert [n.get("near") for n in U.rounds(ns())] == [1, None] and list(U.rounds(ns(near=0))) == [{}] and list(U.rounds(ns(person=None))) == [{}]
+    monkeypatch.setattr(U, "member", lambda _: ("z:f:170:60:90:75:97", "snug")); assert [n.get("near") for n in U.rounds(ns(member="a@b.c"))] == [1]
