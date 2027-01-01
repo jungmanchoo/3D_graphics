@@ -25,7 +25,6 @@ PARTS = dict(pants=dict(waist_flat="허리단면", hip_flat="엉덩이단면", f
              skirt=dict(waist_flat="허리단면", hip_flat="엉덩이단면", hem_flat="밑단단면", length="총장"))
 # 상의로 등록되지만 top_pipeline이 아직 만들 수 없는 옷 (README의 한계)
 OUTER_UNSUPPORTED = r"패딩|다운|구스|덕다운|puffer|padded|padding|\bdown\b|인슐레이션|insulat|무스탕|시어링|shearling|퍼\b|\bfur\b|플리스|fleece|쉐르파|sherpa|베스트|\bvest\b|케이프|판초"     # 두께가 있거나 털이 있는 겉옷은 납작해 보인다
-PANTS_UNSUPPORTED = r"레깅스|leggings?\b|타이즈|\btights\b"     # 몸에 붙게 늘어나는 바지는 천이 뭉개져 띠만 남는다
 UNSUPPORTED = r"후드|후디|hood|가디건|카디건|cardigan|블라우스|blouse"
 EXT = dict(JPEG=".jpg", PNG=".png", WEBP=".webp")
 
@@ -86,7 +85,6 @@ def convert(p):
         kind = "top"
     if kind not in PARTS: raise Reject(f"아직 만들 수 없는 옷 종류: {kind}")
     if kind == "top" and (m := re.search(UNSUPPORTED, p["name"], re.I)): raise Reject(f"아직 만들 수 없는 상의: {m[0]}")
-    if kind == "pants" and (m := re.search(PANTS_UNSUPPORTED, p["name"], re.I)): raise Reject(f"아직 만들 수 없는 바지: {m[0]}")
     if p["gender"] not in GENDER: raise Reject("성별이 비어 있음")
     parts = PARTS[kind]; sizes, guess, notes = {}, {}, []
     for label, d in p["sizes"].items():
