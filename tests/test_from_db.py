@@ -81,3 +81,9 @@ def test_new_and_prune(tmp_path, monkeypatch):
     (tmp_path / C).mkdir(); (tmp_path / f"{A}_aaaaaaaa").mkdir(); (tmp_path / "내가만든옷").mkdir()
     assert F.prune([], tmp_path, log.append) == 0 and (tmp_path / C).exists()                                # DB가 비어 보이면 아무것도 지우지 않는다
     assert F.prune([P(A, "a"), P(B, "b")], tmp_path, log.append) == 2 and sorted(x.name for x in tmp_path.iterdir()) == [A, B, "내가만든옷"]
+
+
+def test_겉옷은_상의처럼_만들고_두꺼운_겉옷은_건너뛴다():
+    info = F.convert(dict(TOP, kind="outer", name="wool harrington jacket"))[0]; assert info["category"] == "top"
+    for name in ("덕다운 점퍼", "padded jacket", "쉐르파 자켓", "후드 자켓"):
+        with pytest.raises(Reject): F.convert(dict(TOP, kind="outer", name=name))
