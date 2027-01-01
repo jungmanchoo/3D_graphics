@@ -48,6 +48,13 @@ def tidy(out):
                 if a == c: continue
                 os.replace(out / f"{a}.glb", out / f"{c}.glb"); D["items"][c] = dict(D["items"].pop(a), sku=c.split("/", 1)[1])
         p["sizes"] = [short(z) for z in p["sizes"]]; p["by"] = {b: [short(z) for z in s] for b, s in p["by"].items()}
+    for k in D["skirts"]:                                # 치마는 3D 파일 대신 재단 치수가 사이즈마다 있다
+        if len({short(z) for z in k["sizes"]}) < len(k["sizes"]): continue
+        for b in k["g"]:
+            for z in k["sizes"]:
+                a, c = f"{b}/{k['id']}_{z}", f"{b}/{k['id']}_{short(z)}"
+                if a != c and a in D["items"]: D["items"][c] = dict(D["items"].pop(a), sku=c.split("/", 1)[1])
+        k["sizes"] = [short(z) for z in k["sizes"]]; k["cut"] = {short(z): v for z, v in k["cut"].items()}
     (out / "items.json").write_text(json.dumps(D, ensure_ascii=False), encoding="utf-8"); return D
 
 

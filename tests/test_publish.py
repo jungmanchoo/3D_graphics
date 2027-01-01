@@ -65,3 +65,9 @@ def test_회원이_저장한_치수를_읽는다(monkeypatch):
     assert who == "z:f:167:57.5:86::94.2" and U.person(who)["hip"] == 94.2 and "waist" not in U.person(who)
     monkeypatch.setattr(from_db, "connect", fake(None))
     with pytest.raises(ValueError): U.member("a@b.c")
+
+
+def test_치마_사이즈_이름도_줄인다(tmp_path):
+    D = dict(products=[], skirts=[dict(id=A, g=["f"], sizes=["S-25", "M-27"], cut={"S-25": 1, "M-27": 2})], items={f"f/{A}_S-25": {}, f"f/{A}_M-27": {}})
+    (tmp_path / "items.json").write_text(json.dumps(D), encoding="utf-8"); D = U.tidy(tmp_path)
+    assert D["skirts"][0]["sizes"] == ["S", "M"] and D["skirts"][0]["cut"] == {"S": 1, "M": 2} and set(D["items"]) == {f"f/{A}_S", f"f/{A}_M"}
