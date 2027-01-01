@@ -127,6 +127,7 @@ def read_top_sizes(text, kid=False, name="", dress=False):
     if sum(P(c) is not None for c in rows[0][1:]) < 2:
         w = max(map(len, rows)); rows = [list(c) for c in zip(*[r + [""] * (w - len(r)) for r in rows])]
     head = [P(c) for c in rows[0]]; sizes, notes, est, yoked, worn = {}, [], False, False, False
+    if opens and re.search(r"집업|zip[- ]?up", name_, re.I) and re.search(r"티셔츠|t-?shirt|\btee\b|맨투맨|스웻|sweat", name_, re.I): notes.append("확인 필요: 이름만으로는 반집업인지 앞이 다 열리는 집업인지 알 수 없음. 사진과 견줘 주세요")
     for r in rows[1:]:
         d = {k: number(r[i]) / (2 if "둘레" in rows[0][i] else 1) for i, k in enumerate(head) if i and k and i < len(r) and number(r[i]) is not None}; name = re.sub(r"[^\w.]+", "-", r[0]).strip("-")
         if (y := d.pop("yoke", None)) and "chest" in d and "length" in d and ("shoulder" not in d or "sleeve" not in d):      # 화장 = 어깨너비의 절반 + 소매

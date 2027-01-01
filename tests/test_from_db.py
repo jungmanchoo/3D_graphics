@@ -87,3 +87,20 @@ def test_겉옷은_상의처럼_만들고_두꺼운_겉옷은_건너뛴다():
     info = F.convert(dict(TOP, kind="outer", name="wool harrington jacket"))[0]; assert info["category"] == "top"
     for name in ("덕다운 점퍼", "padded jacket", "쉐르파 자켓", "후드 자켓"):
         with pytest.raises(Reject): F.convert(dict(TOP, kind="outer", name=name))
+
+
+def test_photo_from_s3(tmp_path, monkeypatch):
+    """사이트가 로그인을 물을 때는 aws CLI로 S3에서 사진을 받는다."""
+    import io, pytest, from_db as D
+    from PIL import Image
+    b = io.BytesIO(); Image.new("RGB", (4, 4)).save(b, "JPEG"); (tmp_path / "a b.jpg").write_bytes(b.getvalue())
+    aws = tmp_path / "aws"; aws.write_text(f'#!/bin/sh\n[ "$4" = "s3://통/original/photos/옷/a b.jpg" ] && cat "{tmp_path}/a b.jpg" || {{ echo 없음 >&2; exit 1; }}\n'); aws.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin"); monkeypatch.setenv("PHOTO_BASE", "s3://통/original/photos")
+    assert D.photo("/photos/옷/a%20b.jpg") == (b.getvalue(), ".jpg")
+    with pytest.raises(D.Reject): D.photo("/photos/없는것.jpg")
+
+
+def test_zip_tee_waits_for_a_person():
+    """20벌 시험에서 반집업 티셔츠가 앞이 다 열린 재킷으로 통과했다."""
+    t = "사이즈\t총장\t어깨\t가슴단면\t소매\nM\t70\t46\t55\t60\n"; ask = lambda n: any("반집업인지" in x for x in read_top_sizes(t, False, n)[1])
+    assert ask("남성 기본형 집업 티셔츠") and not ask("반집업 티셔츠") and not ask("wool sport zip-up jacket") and not ask("기본 티셔츠")

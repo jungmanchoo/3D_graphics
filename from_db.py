@@ -7,13 +7,13 @@
 
 .env에 적을 값
   DATABASE_URL=postgresql://계정:비밀번호@주소:5432/이름
-  PHOTO_BASE=https://주소        사진 주소가 /photos/...처럼 앞부분 없이 저장되어 있을 때만
+  PHOTO_BASE=https://주소        사진 주소가 /photos/...처럼 앞부분 없이 저장되어 있을 때만. 사이트가 로그인을 물으면 s3://버킷/original/photos
 
 3D로 만들 수 없는 옷은 건너뛰고 까닭을 알린다. 없는 치수를 지어내지 않는다.
 """
-import argparse, io, json, os, re, shutil, sys, tempfile, urllib.request, uuid
+import argparse, io, json, os, re, shutil, subprocess, sys, tempfile, urllib.request, uuid
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 from PIL import Image
 from preprocess import Reject, read_sizes, read_skirt_sizes, read_top_sizes
 
@@ -119,15 +119,28 @@ def photo(url):
     """사진 주소 -> (내용, 확장자)."""
     base = setting("PHOTO_BASE")
     if not urlsplit(url).scheme and not base: raise Reject(f"사진 주소에 앞부분이 없음({url.split('/')[1] if '/' in url else ''}/...): .env에 PHOTO_BASE를 적어 주세요")
-    url = urljoin(base, url)
-    if urlsplit(url).scheme not in ("http", "https"): raise Reject("사진 주소가 http가 아님")
-    try:
-        with urllib.request.urlopen(url, timeout=30) as r: b = r.read()
-        kind = Image.open(io.BytesIO(b)).format
-    except OSError as e:
-        raise Reject(f"사진을 받지 못함: {e}")
+    if base and base.startswith("s3://"): b = from_s3(base, url)
+    else: b = from_web(urljoin(base, url))
+    try: kind = Image.open(io.BytesIO(b)).format
+    except OSError as e: raise Reject(f"사진을 읽지 못함: {e}")
     if kind not in EXT: raise Reject(f"읽을 수 없는 사진 형식: {kind}")
     return b, EXT[kind]
+
+
+def from_s3(base, url):
+    """사이트는 로그인해야 사진을 준다. PHOTO_BASE가 s3://버킷/original/photos이면 aws CLI의 로그인으로 S3에서 바로 받는다."""
+    path = unquote(urlsplit(url).path); key = path.split("photos/", 1)[-1].lstrip("/")
+    r = subprocess.run(["aws", "s3", "cp", "--only-show-errors", f"{base.rstrip('/')}/{key}", "-"], capture_output=True)
+    if r.returncode: raise Reject(f"S3에서 사진을 받지 못함: {r.stderr.decode(errors='replace').strip()[-160:]}")
+    return r.stdout
+
+
+def from_web(url):
+    if urlsplit(url).scheme not in ("http", "https"): raise Reject("사진 주소가 http가 아님")
+    try:
+        with urllib.request.urlopen(url, timeout=30) as r: return r.read()
+    except OSError as e:
+        raise Reject(f"사진을 받지 못함: {e}" + (". 사이트가 로그인을 물으면 PHOTO_BASE를 s3://버킷/original/photos로 적어 주세요" if getattr(e, "code", 0) == 401 else ""))
 
 
 def save(folder, info, text, front, back):

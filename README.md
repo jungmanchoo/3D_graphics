@@ -99,7 +99,7 @@ python publish.py --s3 s3://버킷/original/photos --member 이메일 --only 상
 
 폴더에 올려 볼 때는 `3d/products.json`, `3d/fitting.json`, `3d/out/items.json`, `3d/out/comfort.json`을 먼저 넣어 둡니다.
 
-`.env`에 `DATABASE_URL`(읽기 전용 계정이면 좋다)을 적는다. DB의 사진 주소가 `/photos/...`처럼 앞부분 없이 저장되어 있으면 `PHOTO_BASE=https://주소`도 적는다.
+`.env`에 `DATABASE_URL`(읽기 전용 계정이면 좋다)을 적는다. DB의 사진 주소가 `/photos/...`처럼 앞부분 없이 저장되어 있으면 `PHOTO_BASE=https://주소`도 적는다. 사이트가 로그인을 물으면 `PHOTO_BASE=s3://버킷/original/photos`로 적어 AWS 로그인으로 받는다.
 필수 치수나 앞면 사진이 없는 옷, 아직 만들 수 없는 옷은 건너뛰고 까닭을 알린다. 추정한 치수는 `product.json`의 `estimated`에 남는다. 색이 여럿이면 색마다 폴더를 만든다.
 
 상의의 가슴이 몸보다 작아 3D를 만들지 못한 사이즈는 그 체형에서만 빼고 나머지를 공개한다. 다른 까닭으로 한 사이즈라도 실패하면 상품 전체를 보류한다.
