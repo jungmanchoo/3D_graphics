@@ -4,6 +4,7 @@
     python publish.py --s3 s3://버킷/original/photos --watch 10     10분마다 새 옷을 찾아 되풀이
     python publish.py --s3 s3://버킷/original/photos --person z:f:167:57:84:70:92    손님 치수로 만든 몸에 입히기
     python publish.py --s3 s3://버킷/original/photos --member 이메일 --only 상품번호 --no-comfort --watch 0.1    회원이 체형을 재면 저절로
+    python publish.py --s3 s3://버킷/original/photos --quick        착용감을 서기와 앉기만 계산(시간이 절반쯤)
     python publish.py --s3 ./어느폴더 --no-db                       S3 대신 폴더에 올려 보기(시험용)
 
 순서: from_db.py(사진과 치수) -> pipeline.py sync(옷 만들기) -> 3D와 목록 올리기 -> comfort/shop.py(착용감) -> 착용감 올리기.
@@ -172,7 +173,7 @@ def once(a, log=print):
             f = work / "list.json"; f.write_text(json.dumps(j, ensure_ascii=False), encoding="utf-8"); box.put(f, f"3d/{n}")
         state["list"] = mark; save(); log(f"목록   옷 {len(new)}벌")
     if a.no_comfort: return len(D["products"])
-    run("comfort/shop.py", work, "--jobs", a.jobs); mine = json.loads((work / "comfort.json").read_text(encoding="utf-8"))
+    run("comfort/shop.py", work, "--jobs", a.jobs, *(["--quick"] if a.quick else [])); mine = json.loads((work / "comfort.json").read_text(encoding="utf-8"))
     sent = send(box, work, [f"feel/{k}.bin" for k in mine["items"] if k in D["items"] and (work / "feel" / f"{k}.bin").is_file()], state, log); save()
     if sent:
         J = box.get("3d/out/comfort.json", work)
@@ -185,7 +186,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--s3", required=True, help="s3://버킷/original/photos"); ap.add_argument("--watch", type=float, metavar="분"); ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2)); ap.add_argument("--ok", default="", help="눈으로 확인한 상품번호(쉼표로). all이면 확인 필요인 옷을 모두 올림"); ap.add_argument("--again", action="store_true", help="이미 사이트에 다른 3D가 있는 상품도 새로 만들어 바꿈"); ap.add_argument("--skip", default="", help="올리지 않을 상품번호(쉼표로)")
     ap.add_argument("--person", metavar="z:f:167:57:84:70:92", help="이 치수의 몸을 만들어 옷을 입힘. 글자:성별:키:몸무게:가슴:허리:엉덩이"); ap.add_argument("--member", metavar="이메일", help="이 회원이 저장한 치수로 몸을 만듦. --watch와 함께 쓰면 체형을 다시 잴 때마다 새로 만듦"); ap.add_argument("--only", default="", help="이 상품번호만(쉼표로)"); ap.add_argument("--both", action="store_true", help="남성 옷과 여성 옷을 가리지 않고 입힘")
-    ap.add_argument("--review", action="store_true", help="DB에서 아직 확인 전인 상품도 만듦"); ap.add_argument("--no-db", action="store_true", help="products 폴더에 있는 옷만"); ap.add_argument("--no-comfort", action="store_true")
+    ap.add_argument("--review", action="store_true", help="DB에서 아직 확인 전인 상품도 만듦"); ap.add_argument("--no-db", action="store_true", help="products 폴더에 있는 옷만"); ap.add_argument("--no-comfort", action="store_true"); ap.add_argument("--quick", action="store_true", help="착용감을 서기와 앉기만 계산")
     ap.add_argument("--products", type=Path, default=ROOT / "products_db"); ap.add_argument("--store", type=Path, default=ROOT / "store_db"); ap.add_argument("--out", type=Path, default=ROOT / "out_db"); a = ap.parse_args()
     a.products, a.store, a.out = (p.resolve() for p in (a.products, a.store, a.out))
     if a.member: a.person = "z"

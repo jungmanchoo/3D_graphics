@@ -98,3 +98,11 @@ def test_photo_from_s3(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin"); monkeypatch.setenv("PHOTO_BASE", "s3://통/original/photos")
     assert D.photo("/photos/옷/a%20b.jpg") == (b.getvalue(), ".jpg")
     with pytest.raises(D.Reject): D.photo("/photos/없는것.jpg")
+
+
+def test_zip_tee_waits_for_a_person_and_leggings_stop():
+    """20벌 시험에서 반집업 티셔츠가 앞이 다 열린 재킷으로 통과했고, 레깅스는 띠만 남았다."""
+    t = "사이즈\t총장\t어깨\t가슴단면\t소매\nM\t70\t46\t55\t60\n"; ask = lambda n: any("반집업인지" in x for x in read_top_sizes(t, False, n)[1])
+    assert ask("남성 기본형 집업 티셔츠") and not ask("반집업 티셔츠") and not ask("wool sport zip-up jacket") and not ask("기본 티셔츠")
+    p = dict(id="x", kind="pants", name="여성 클라이밍 릿지 레깅스", gender="female", fabric="", note="", sizes={"M": dict(waist_flat=(30., False), hip_flat=(40., False), length=(90., False))}, colors=[], images=[])
+    with pytest.raises(Reject, match="레깅스"): F.convert(p)
