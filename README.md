@@ -85,6 +85,18 @@ python publish.py --s3 s3://버킷/original/photos --ok 상품번호    # "확�
 python publish.py --s3 ./미리보기 --ok all                        # 목록이 든 폴더에 올려 보기
 ```
 
+손님 치수로 몸을 만들어 옷을 입히려면 `--person`을 씁니다. 순서는 글자, 성별, 키, 몸무게, 가슴, 허리, 엉덩이(cm, kg)입니다. 글자는 체형의 이름이고, 같은 글자로 다시 올리면 새 몸으로 바뀝니다. 사이트는 손님과 가장 가까운 체형을 고르므로, 그 치수를 넣은 회원에게 이 몸이 나옵니다.
+
+```bash
+python publish.py --s3 s3://버킷/original/photos --person z:f:167:57:86:70:94 --only 상품번호,상품번호
+```
+
+회원이 사이트에서 체형을 잴 때마다 저절로 만들려면 `--member`와 `--watch`를 함께 씁니다. 6초마다 그 회원의 치수를 보고, 바뀌었을 때만 만듭니다.
+
+```bash
+python publish.py --s3 s3://버킷/original/photos --member 이메일 --only 상품번호,상품번호 --no-comfort --watch 0.1
+```
+
 폴더에 올려 볼 때는 `3d/products.json`, `3d/fitting.json`, `3d/out/items.json`, `3d/out/comfort.json`을 먼저 넣어 둡니다.
 
 `.env`에 `DATABASE_URL`(읽기 전용 계정이면 좋다)을 적는다. DB의 사진 주소가 `/photos/...`처럼 앞부분 없이 저장되어 있으면 `PHOTO_BASE=https://주소`도 적는다.

@@ -44,3 +44,24 @@ def test_이미_연결된_상품은_새로_만들지_않는다(tmp_path):
     for n in (A, B, ".tmp_x"): (tmp_path / "p" / n).mkdir(parents=True)
     to = U.fresh(tmp_path / "p", {B: dict(garment="satur_4727")}, tmp_path / "todo"); assert [d.name for d in to.iterdir()] == [A]
     to = U.fresh(tmp_path / "p", {B: dict(garment=B)}, tmp_path / "todo"); assert len(list(to.iterdir())) == 2
+
+
+def test_손님_체형을_더해도_있던_체형은_남는다():
+    P, I, F = lists(); U.merge(made(A), [dict(id="f", height=162)], P, I, F); who = U.person("z:f:167:57:84:70:92"); D = made(A); D["products"][0]["by"] = {"z": ["M-30"]}; D["items"] = {f"z/{A}_M-30": {}}; U.merge(D, [who], P, I, F)
+    assert P["products"][A]["bodies"] == ["f", "z"] and dict(id="z", sex="female", heightCm=167) in P["bodies"] and {f"f/{A}_S-28", f"z/{A}_M-30"} <= set(I["items"])
+    p = next(p for p in I["products"] if p["id"] == A); assert p["g"] == "zf" and set(p["by"]) == {"f", "z"}
+
+
+def test_손님_치수를_잘못_적으면_알린다():
+    for bad in ("f:f:167:57", "zz:f:167:57", "z:x:167:57", "z:f:167"):
+        with pytest.raises(ValueError): U.person(bad)
+
+
+def test_회원이_저장한_치수를_읽는다(monkeypatch):
+    import contextlib, types, from_db
+    row = dict(sex="female", height_cm=167.0, weight_kg=57.5, cm=dict(chest_girth=86.0, hip_girth=94.2, inseam=75.0))
+    fake = lambda got: lambda: contextlib.nullcontext(types.SimpleNamespace(execute=lambda *_: types.SimpleNamespace(fetchone=lambda: got)))
+    monkeypatch.setattr(from_db, "connect", fake(row)); who = U.member("a@b.c")
+    assert who == "z:f:167:57.5:86::94.2" and U.person(who)["hip"] == 94.2 and "waist" not in U.person(who)
+    monkeypatch.setattr(from_db, "connect", fake(None))
+    with pytest.raises(ValueError): U.member("a@b.c")
