@@ -5,7 +5,8 @@
     python publish.py --s3 s3://버킷/original/photos --person z:f:167:57:84:70:92    손님 치수로 만든 몸에 입히기
     python publish.py --s3 s3://버킷/original/photos --member 이메일 --only 상품번호 --no-comfort --watch 0.1    회원이 체형을 재면 저절로
     python publish.py --s3 s3://버킷/original/photos --quick        착용감을 서기와 앉기만 계산(시간이 절반쯤)
-    python publish.py --s3 s3://버킷/original/photos --member 이메일 --near 3        몸에 맞는 사이즈부터 3개만 만들기
+    python publish.py --s3 s3://버킷/original/photos --member 이메일 --near 3        맞는 사이즈 하나를 먼저 올리고, 이어서 옆 사이즈까지 3개
+    python publish.py --s3 s3://버킷/original/photos --member 이메일 --live        손님이 체형을 재면 몸을, 사이즈를 고르면 그 옷을 바로 만들기
     python publish.py --s3 ./어느폴더 --no-db                       S3 대신 폴더에 올려 보기(시험용)
 
 순서: from_db.py(사진과 치수) -> pipeline.py sync(옷 만들기) -> 3D와 목록 올리기 -> comfort/shop.py(착용감) -> 착용감 올리기.
@@ -79,18 +80,32 @@ def person(text):
     return dict(id=i, wears=sex, label="손님 체형", gender=int(sex == "f"), height=n[0], weight=n[1], **{k: v for k, v in zip(("chest", "waist", "hip"), n[2:5]) if v})
 
 
-BODY = """select p.sex::text sex, p.height_cm, p.weight_kg,
+BODY = """select p.sex::text sex, p.height_cm, p.weight_kg, p.age, p.preference::text fit,
     (select json_object_agg(part, cm) from (select distinct on (part) part::text part, cm from body_measurements where user_id = p.user_id and source in ('tape', 'photo') order by part, (source = 'tape') desc) m) cm
     from body_profiles p join users u on u.id = p.user_id where u.email = %s"""
 
 
+PHOTO = "select p.photo_only photo from body_profiles p join users u on u.id = p.user_id where u.email = %s"
+
+
 def member(email, letter="z"):
-    """회원이 저장한 치수 -> --person에 넣는 글. 줄자로 잰 값을 사진으로 잰 값보다 먼저 쓴다. 치수를 화면에 적지 않는다."""
+    """회원이 저장한 치수 -> (--person에 넣는 글, 고른 핏, 사진에서 잰 윤곽). 줄자로 잰 값을 사진으로 잰 값보다 먼저 쓴다. 치수를 화면에 적지 않는다."""
     from from_db import connect
     with connect() as db: p = db.execute(BODY, [email]).fetchone()
     if not p: raise ValueError("그 이메일의 회원이 없거나 체형을 아직 저장하지 않음")
+    try:
+        with connect() as db: p = dict(p, **(db.execute(PHOTO, [email]).fetchone() or {}))
+    except Exception as e: print(f"몸     사진에서 잰 윤곽을 읽지 못해 둘레만 씀 ({type(e).__name__})", flush=True)      # 윤곽이 없어도 옷은 입힌다
     cm = p["cm"] or {}; g = lambda v: f"{v:g}" if v else ""
-    return ":".join([letter, p["sex"][0], g(p["height_cm"]), g(p["weight_kg"]), *(g(cm.get(k)) for k in ("chest_girth", "waist_girth", "hip_girth"))])
+    return ":".join([letter, p["sex"][0], g(p["height_cm"]), g(p["weight_kg"]), *(g(cm.get(k)) for k in ("chest_girth", "waist_girth", "hip_girth"))]), p.get("fit") or "relaxed", outline(p)
+
+
+def outline(p):
+    """사진에서 잰 몸통의 너비와 두께 20곳. 사진을 찍은 뒤에 키나 몸무게를 고쳤거나 모양이 틀리면 쓰지 않는다."""
+    s = p.get("photo") or {}; i, o = s.get("info") or {}, s.get("outline") or {}; L = [o.get(k) for k in ("levels", "frontWidthCm", "sideDepthCm")]
+    if (i.get("sex"), i.get("heightCm"), i.get("weightKg"), i.get("age")) != (p["sex"], p["height_cm"], p["weight_kg"], p.get("age")): return None
+    if not all(isinstance(x, list) and len(x) == 20 and all(isinstance(v, (int, float)) and v > 0 for v in x) for x in L): return None
+    return dict(zip(("levels", "frontWidthCm", "sideDepthCm"), L))
 
 
 def alias(D, linked, out):
@@ -102,6 +117,11 @@ def alias(D, linked, out):
             for z in sizes:
                 a, c = f"{b}/{p['id']}_{z}", f"{b}/{g}_{z}"; os.replace(out / f"{a}.glb", out / f"{c}.glb"); D["items"][c] = dict(D["items"].pop(a), sku=f"{g}_{z}")
         p["id"] = g
+    for s in D["skirts"]:
+        g = linked.get(s["id"][:36], {}).get("garment", s["id"])
+        if g == s["id"]: continue
+        for k in [k for k in D["items"] if k.split("/", 1)[1].rsplit("_", 1)[0] == s["id"]]: c = k.replace(s["id"], g); D["items"][c] = dict(D["items"].pop(k), sku=c.split("/", 1)[1])
+        s["id"] = s["on"] = g
     (out / "items.json").write_text(json.dumps(D, ensure_ascii=False), encoding="utf-8"); return D
 
 
@@ -110,7 +130,8 @@ def merge(D, bodies, products, items, fitting):
     new = {p["id"] for p in D["products"]} | {s["id"] for s in D["skirts"]}; mine = {k.split("/", 1)[0] for k in D["items"]}; old = {p["id"]: p for p in items["products"]}; link = {v["garment"]: k for k, v in products["products"].items()}
     for k in [k for k in items["items"] if k.split("/", 1)[0] in mine and k.split("/", 1)[1].rsplit("_", 1)[0] in new]: del items["items"][k]
     items["products"] = [p for p in items["products"] if p["id"] not in new] + [join(old.get(p["id"]), p, mine) for p in D["products"]]
-    items["skirts"] = [s for s in items.get("skirts", []) if s["id"] not in new] + D["skirts"]
+    was = {s["id"]: s for s in items.get("skirts", [])}
+    items["skirts"] = [s for s in was.values() if s["id"] not in new] + [dict(s, g=sorted((set(was[s["id"]]["g"]) - mine) | set(s["g"])), sizes=list(dict.fromkeys([*was[s["id"]]["sizes"], *s["sizes"]])), cut=was[s["id"]]["cut"] | s["cut"]) if s["id"] in was else s for s in D["skirts"]]
     items["items"].update(D["items"])
     have = {b["id"] for b in products["bodies"]}; used = set()
     for p in [dict(id=p["id"], b=sorted(p["by"])) for p in D["products"]] + [dict(id=s["id"], b=s["g"]) for s in D["skirts"]]:
@@ -140,24 +161,49 @@ def fresh(src, linked, to, every=False, only=(), both=False):
     return to
 
 
-def score(kind, outer, size, who):
-    """작을수록 잘 맞는다. 사이트가 추천 사이즈를 고르는 식(web/src/features/fit/fit-rules.ts의 measureFit, 보통 핏)과 같아야 화면의 추천과 만든 사이즈가 맞는다."""
-    if kind == "top": e = 2 * size["chest"] - who["chest"] - 8 * outer; return abs(e - 14) + 50 * (e < 3)
+EASE = dict(snug=(7, 5), relaxed=(14, 10), oversized=(22, 16))       # 손님이 고른 핏마다 옷이 몸보다 얼마나(cm) 커야 하는지: 가슴, 엉덩이. fit-rules.ts의 chestTarget, hipTarget
+
+
+def score(kind, outer, size, who, fit="relaxed"):
+    """작을수록 잘 맞는다. 사이트가 추천 사이즈를 고르는 식(web/src/features/fit/fit-rules.ts의 measureFit)과 같아야 화면의 추천과 만든 사이즈가 맞는다."""
+    if kind == "top": e = 2 * size["chest"] - who["chest"] - 8 * outer; return abs(e - EASE[fit][0]) + 50 * (e < 3)
     w = 2 * size["waist"] - who["waist"]; h = 2 * size["hip"] - who["hip"] if "hip" in size and who.get("hip") else None
-    return 2 * abs(w - .5) + (0 if h is None else abs(h - 10)) + 50 * (w < -2 or w >= 8 or (h is not None and h < 1))
+    return 2 * abs(w - .5) + (0 if h is None else abs(h - EASE[fit][1])) + 50 * (w < -2 or w >= 8 or (h is not None and h < 1))
 
 
-def near(todo, who, n, log=print):
+tidy_size = lambda z: re.sub(r"[^\w.]+", "-", z).strip("-")      # 사이트의 "S(28)"을 폴더의 "S-28"로. from_db.py와 같은 규칙
+
+
+def line_of(d):
+    """폴더의 사이즈를 작은 것부터. (종류, 상품 정보, 사이즈 이름들, 치수). 읽지 못하면 None이고, 까닭은 pipeline.py가 알린다."""
+    info = json.loads((d / "product.json").read_text(encoding="utf-8")); kind = info.get("category"); text = (d / "size.txt").read_text(encoding="utf-8")
+    try: sizes = (read_top_sizes(text, False, info["name"]) if kind == "top" else read_skirt_sizes(text) if kind == "skirt" else read_sizes(text))[0]
+    except Reject: return None
+    return kind, info, sorted(sizes, key=lambda z: sizes[z]["chest" if kind == "top" else "waist"]), sizes
+
+
+def keep(d, sizes, log=print):
+    """치수표에 이 사이즈만 남긴다. 받아 둔 원본은 그대로 둔다."""
+    head, *rows = (d / "size.txt").read_text(encoding="utf-8").splitlines(); rows = [x for x in rows if tidy_size(x.split("\t")[0]) in sizes]
+    if len(rows) != len(sizes): log(f"사이즈 {d.name}: 치수표를 줄이지 못해 모두 만듦"); return
+    if d.is_symlink(): src = d.resolve(); d.unlink(); shutil.copytree(src, d)
+    (d / "size.txt").write_text("\n".join([head, *rows]) + "\n", encoding="utf-8"); log(f"사이즈 {d.name}: {', '.join(sizes)}만 만듦")
+
+
+def near(todo, who, n, log=print, fit="relaxed"):
     """몸에 가장 맞는 사이즈부터 n개만 남긴다. 나머지까지 입히면 손님이 그만큼 더 기다린다."""
     for d in sorted(todo.iterdir()):
-        info = json.loads((d / "product.json").read_text(encoding="utf-8")); kind = info.get("category"); text = (d / "size.txt").read_text(encoding="utf-8")
-        try: sizes = (read_top_sizes(text, False, info["name"]) if kind == "top" else read_skirt_sizes(text) if kind == "skirt" else read_sizes(text))[0]
-        except Reject: continue                            # 읽지 못하는 까닭은 pipeline.py가 알린다
+        got = line_of(d)
+        if not got: continue
+        kind, info, line, sizes = got
         if len(sizes) <= n or not who.get("chest" if kind == "top" else "waist"): continue
-        keep = sorted(sizes, key=lambda z: score(kind, bool(OUTER.search(info["name"])), sizes[z], who))[:n]; head, *rows = text.splitlines(); rows = [x for x in rows if re.sub(r"[^\w.]+", "-", x.split("\t")[0]).strip("-") in keep]
-        if len(rows) != n: log(f"사이즈 {d.name}: 치수표를 줄이지 못해 모두 만듦"); continue
-        if d.is_symlink(): src = d.resolve(); d.unlink(); shutil.copytree(src, d)      # 받아 둔 원본은 그대로 둔다
-        (d / "size.txt").write_text("\n".join([head, *rows]) + "\n", encoding="utf-8"); log(f"사이즈 {d.name}: {', '.join(z for z in sizes if z in keep)}만 만듦")
+        outer = bool(OUTER.search(info["name"])); b = line.index(min(line, key=lambda z: score(kind, outer, sizes[z], who, fit)))
+        keep(d, around(line, line[b])[:n], log)
+
+
+def around(line, z):
+    """고른 사이즈, 한 치수 큰 것, 한 치수 작은 것 순서"""
+    b = line.index(z); return sorted(line, key=lambda y: (abs(line.index(y) - b), line.index(y) < b))
 
 
 def send(box, out, names, state, log):
@@ -189,8 +235,13 @@ def once(a, log=print):
     if not a.no_db: run("from_db.py", "--new", *(["--review"] if a.review else []), "--out", a.products)
     under(box, log=log)
     linked = box.get("3d/products.json", work)["products"]; todo = fresh(a.products, linked, work / "todo", a.again or bool(a.person), a.only.split(",") if a.only else (), a.both)
-    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8")); cfg["bodies"] = bodies = [person(a.person)] if a.person else [b for b in cfg["bodies"] if b["id"] in SEX]; (work / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")      # 아동 체형은 아직 사이트에 없다
-    if a.near and a.person: near(todo, bodies[0], a.near, log)
+    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8")); cfg["bodies"] = bodies = [person(a.person) | (dict(outline=a.outline) if a.outline else {})] if a.person else [b for b in cfg["bodies"] if b["id"] in SEX]; (work / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")      # 아동 체형은 아직 사이트에 없다
+    pick = getattr(a, "pick", None)
+    if pick:                                              # 손님이 고른 옷과 색, 사이즈만
+        for d in list(todo.iterdir()):
+            if d.name != pick[0]: d.unlink() if d.is_symlink() else shutil.rmtree(d)
+            else: keep(d, pick[1], log)
+    elif a.near and a.person: near(todo, bodies[0], a.near, log, a.fit)
     pipe = ("pipeline.py", "--store", a.store, "--config", work / "config.json")
     subprocess.run([py, *map(str, (*pipe, "sync", "--products", todo, "--jobs", a.jobs))], cwd=ROOT)      # 한 벌이 실패해도 나머지는 올린다
     st = P.Store(a.store); wait = [p for p in st.products() if p["state"] == "review"]; ok = set(a.ok.split(",")) if a.ok else set()
@@ -218,20 +269,92 @@ def once(a, log=print):
     log(f"끝     옷 만들기 {t1 - t0:.0f}초, 전체 {time.time() - t0:.0f}초"); return len(D["products"])
 
 
+TAPS = """select t.product, t.size, t.at, case when (select count(*) from product_colors c where c.product_id::text = t.product) > 1 then right(c.id::text, 8) end color from (
+    select product_id::text product, size_label size, color_name, created_at at from product_actions where user_id = (select id from users where email = %(e)s) and action = 'try' and size_label is not null
+    union all select v.product_id::text, z.label, c.name, i.created_at from cart_items i join product_variants v on v.id = i.variant_id join product_sizes z on z.id = v.size_id join product_colors c on c.id = v.color_id
+        where i.user_id = (select id from users where email = %(e)s)
+    ) t left join product_colors c on c.product_id::text = t.product and c.name = t.color_name where t.at > now() - interval '1 hour' order by t.at desc limit 30"""
+
+
+def taps(email):
+    """한 시간 안에 이 회원이 사이즈를 누르거나 장바구니에 담은 옷. 새것부터 (상품번호, 폴더 이름, 사이즈)."""
+    from from_db import connect
+    with connect() as db: rows = db.execute(TAPS, dict(e=email)).fetchall()
+    return list(dict.fromkeys((r["product"], r["product"] + (f"_{r['color']}" if r["color"] else ""), tidy_size(r["size"])) for r in rows))
+
+
+def forget(box, i, tmp):
+    """앞 손님의 옷을 목록에서 뺀다. 남겨 두면 다음 손님이 앞 손님의 몸에 입힌 옷을 본다."""
+    P_, I = box.get("3d/products.json", tmp), box.get("3d/out/items.json", tmp)
+    if not any(b["id"] == i for b in P_["bodies"]) and not any(k.startswith(f"{i}/") for k in I["items"]): return
+    P_["bodies"] = [b for b in P_["bodies"] if b["id"] != i]
+    for p in P_["products"].values(): p["bodies"] = [b for b in p["bodies"] if b != i]
+    P_["products"] = {k: p for k, p in P_["products"].items() if p["bodies"]}
+    I["items"] = {k: v for k, v in I["items"].items() if not k.startswith(f"{i}/")}; I["bodies"] = [b for b in I.get("bodies", []) if b[0] != i]
+    for p in I["products"]:
+        if i in p.get("by", {}): del p["by"][i]; p["g"] = p.get("g", "").replace(i, "")
+    for s in I.get("skirts", []): s["g"] = [b for b in s["g"] if b != i]
+    I["products"] = [p for p in I["products"] if p.get("by", True)]; I["skirts"] = [s for s in I.get("skirts", []) if s["g"]]
+    for n, j in (("products.json", P_), ("out/items.json", I)): f = tmp / "list.json"; f.write_text(json.dumps(j, ensure_ascii=False), encoding="utf-8"); box.put(f, f"3d/{n}")
+
+
+def live(a, log=lambda *x: print(*x, flush=True)):
+    """체형을 재면 몸을 먼저 만들고, 사이즈를 고르면 그 옷을 만든다. 쉬는 동안 그 옷의 옆 사이즈를 만든다."""
+    store, out, was, made, done, last = a.store, a.out, None, {}, set(), ""; box = Box(a.s3)
+    while True:
+        try:
+            now = member(a.member)
+            if now != was:
+                for d in (a.store, a.out) if was else (): shutil.rmtree(d, ignore_errors=True)      # 앞 손님의 몸과 옷은 이 컴퓨터에도 남기지 않는다
+                if was: P.body_path(body).unlink(missing_ok=True)
+                a.person, a.fit, a.outline = now; h = hashlib.sha256(json.dumps(now).encode()).hexdigest()[:8]; a.store, a.out = (p.with_name(f"{p.name}_{h}") for p in (store, out)); a.out.mkdir(parents=True, exist_ok=True); a.store.mkdir(parents=True, exist_ok=True)
+                (a.out / "published.json").unlink(missing_ok=True); t = time.time(); under(box, log=log); forget(box, "z", a.out)      # 같은 이름의 파일을 그사이 다른 손님이 덮었을 수 있어 다시 올린다
+                P.Store(a.store); body = person(a.person) | (dict(outline=a.outline) if a.outline else {}); P.dressed(a.store, P.body_glb(body)); was, made, done = now, {}, set(); log(f"몸     새 손님의 몸을 만듦 {time.time() - t:.0f}초. 사이즈를 고르기를 기다림")
+            L = taps(a.member); new = next((x for x in L if x not in done), None); job = new and (new, [new[2]])
+            for x in [] if new else L:                     # 새로 고른 것이 없을 때만 옆 사이즈를 하나씩
+                d = a.products / x[1]; got = d.is_dir() and line_of(d); more = [z for z in around(got[2], x[2])[:3] if z not in made.get(x[1], [])] if got and x[2] in got[2] else []
+                if more: job = (x, more[:1]); break
+            if job:
+                x, z = job; done.add(x); t = time.time(); d = a.products / x[1]
+                if not d.is_dir(): subprocess.run([sys.executable, "from_db.py", x[0], "--out", str(a.products)], cwd=ROOT)
+                if not d.is_dir() or not (got := line_of(d)) or z[0] not in got[2]: log(f"못 만듦 {x[1]} {z[0]}: 사진이나 치수가 없음"); continue
+                if z[0] in made.get(x[1], []): continue
+                made.setdefault(x[1], []).append(z[0]); once(argparse.Namespace(**{**vars(a), "pick": (x[1], made[x[1]]), "only": x[0], "no_db": True, "no_comfort": True, "both": True, "ok": "all"}), log)
+                log(f"{'고름 ' if new else '옆   '}  {x[1][:8]} {z[0]} {time.time() - t:.0f}초"); continue
+        except (subprocess.CalledProcessError, OSError, ValueError, SystemExit) as e:
+            if str(e) != last: log(f"멈춤: {e}")
+            last = str(e)
+        time.sleep(1)
+
+
+def rounds(a):
+    """손님 몸에는 맞는 사이즈 하나를 먼저 만들어 올리고, 손님이 입어 보는 동안 나머지를 만든다. 먼저 만든 것은 다시 만들지 않는다."""
+    if not a.person or a.near < 2: yield {}; return
+    print("먼저   맞는 사이즈 하나", flush=True); yield dict(near=1, no_comfort=True)
+    if a.member and member(a.member) != (a.person, a.fit, a.outline): print("멈춤   그사이 새로 잰 손님이 있어 나머지는 만들지 않음", flush=True); return
+    print("보기   사이트를 새로고침하면 나옴. 이어서 옆 사이즈를 만듦", flush=True); yield dict(no_db=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--s3", required=True, help="s3://버킷/original/photos"); ap.add_argument("--watch", type=float, metavar="분"); ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2)); ap.add_argument("--ok", default="", help="눈으로 확인한 상품번호(쉼표로). all이면 확인 필요인 옷을 모두 올림"); ap.add_argument("--again", action="store_true", help="이미 사이트에 다른 3D가 있는 상품도 새로 만들어 바꿈"); ap.add_argument("--skip", default="", help="올리지 않을 상품번호(쉼표로)")
     ap.add_argument("--person", metavar="z:f:167:57:84:70:92", help="이 치수의 몸을 만들어 옷을 입힘. 글자:성별:키:몸무게:가슴:허리:엉덩이"); ap.add_argument("--member", metavar="이메일", help="이 회원이 저장한 치수로 몸을 만듦. --watch와 함께 쓰면 체형을 다시 잴 때마다 새로 만듦"); ap.add_argument("--only", default="", help="이 상품번호만(쉼표로)"); ap.add_argument("--both", action="store_true", help="남성 옷과 여성 옷을 가리지 않고 입힘")
-    ap.add_argument("--review", action="store_true", help="DB에서 아직 확인 전인 상품도 만듦"); ap.add_argument("--no-db", action="store_true", help="products 폴더에 있는 옷만"); ap.add_argument("--no-comfort", action="store_true"); ap.add_argument("--near", type=int, default=0, metavar="개수", help="--person, --member에서 몸에 맞는 사이즈부터 이만큼만 만듦"); ap.add_argument("--quick", action="store_true", help="착용감을 서기와 앉기만 계산")
+    ap.add_argument("--review", action="store_true", help="DB에서 아직 확인 전인 상품도 만듦"); ap.add_argument("--no-db", action="store_true", help="products 폴더에 있는 옷만"); ap.add_argument("--no-comfort", action="store_true"); ap.add_argument("--live", action="store_true", help="--member와 함께. 체형을 재면 몸을, 사이즈를 고르면 그 옷을 바로 만듦"); ap.add_argument("--near", type=int, default=0, metavar="개수", help="--person, --member에서 몸에 맞는 사이즈부터 이만큼만 만듦"); ap.add_argument("--fit", choices=list(EASE), default="relaxed", help="--near가 고르는 핏: 딱 맞게, 여유 있게, 넉넉하게. --member는 회원이 고른 핏을 씀"); ap.add_argument("--quick", action="store_true", help="착용감을 서기와 앉기만 계산")
     ap.add_argument("--products", type=Path, default=ROOT / "products_db"); ap.add_argument("--store", type=Path, default=ROOT / "store_db"); ap.add_argument("--out", type=Path, default=ROOT / "out_db"); a = ap.parse_args()
     a.products, a.store, a.out = (p.resolve() for p in (a.products, a.store, a.out))
+    a.outline = None
+    if a.live:
+        if not a.member: ap.error("--live는 --member와 함께 써 주세요")
+        return live(a)
     if a.member: a.person = "z"
     if a.person: a.store, a.out = (p.with_name(f"{p.name}_{a.person[0]}") for p in (a.store, a.out))      # 손님 몸은 따로 둔다
     last = None
     while True:
         try:
-            if a.member: a.person = member(a.member)
-            if not a.member or a.person != last: once(a); last = a.person; print("기다림" if a.watch else "끝남", flush=True)
+            if a.member: a.person, a.fit, a.outline = member(a.member); print("몸     사진에서 잰 윤곽까지 씀" if a.outline else "몸     둘레만 씀(사진에서 잰 윤곽이 없음)", flush=True)
+            if not a.member or (a.person, a.fit, a.outline) != last:
+                for n in rounds(a): once(argparse.Namespace(**{**vars(a), **n}))
+                last = (a.person, a.fit, a.outline); print("기다림" if a.watch else "끝남", flush=True)
         except (subprocess.CalledProcessError, OSError, ValueError, SystemExit) as e:
             print(f"멈춤: {e}", file=sys.stderr)
             if not a.watch: return 1

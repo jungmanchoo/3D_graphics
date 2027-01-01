@@ -61,7 +61,7 @@ def test_회원이_저장한_치수를_읽는다(monkeypatch):
     import contextlib, types, from_db
     row = dict(sex="female", height_cm=167.0, weight_kg=57.5, cm=dict(chest_girth=86.0, hip_girth=94.2, inseam=75.0))
     fake = lambda got: lambda: contextlib.nullcontext(types.SimpleNamespace(execute=lambda *_: types.SimpleNamespace(fetchone=lambda: got)))
-    monkeypatch.setattr(from_db, "connect", fake(row)); who = U.member("a@b.c")
+    monkeypatch.setattr(from_db, "connect", fake(row)); who, fit, line = U.member("a@b.c"); assert fit == "relaxed" and line is None
     assert who == "z:f:167:57.5:86::94.2" and U.person(who)["hip"] == 94.2 and "waist" not in U.person(who)
     monkeypatch.setattr(from_db, "connect", fake(None))
     with pytest.raises(ValueError): U.member("a@b.c")
@@ -92,5 +92,47 @@ def test_near_keeps_the_sizes_the_site_recommends(tmp_path):
     put("a", "top", "shirt", "사이즈\t총장\t어깨\t가슴단면\t소매\n" + "".join(f"{z}\t70\t46\t{c}\t60\n" for z, c in (("S", 48), ("M", 51), ("L", 54), ("XL", 57))))
     put("b", "pants", "slacks", "사이즈\t허리단면\t엉덩이단면\t밑위\t허벅지단면\t밑단단면\t총장\n" + "".join(f"{z}\t{w}\t{w + 14}\t30\t32\t22\t104\n" for z, w in (("S", 34), ("M", 37), ("L", 40), ("XL", 43))))
     who = dict(chest=89., waist=74., hip=94.); U.near(todo, who, 2, L.append); rows = lambda p: [x.split("\t")[0] for x in p.read_text().splitlines()[1:]]
-    assert rows(todo / "a/size.txt") == ["M", "L"] and rows(todo / "b/size.txt")[0] in ("S", "M") and "M" in rows(todo / "b/size.txt") and len(rows(src / "a/size.txt")) == 4
+    assert rows(todo / "a/size.txt") == ["M", "L"] and rows(todo / "b/size.txt") == ["M", "L"] and len(rows(src / "a/size.txt")) == 4
     assert min(("S", "M", "L", "XL"), key=lambda z: U.score("top", True, dict(chest=dict(S=48, M=51, L=54, XL=57)[z]), who)) == "L"      # 겉옷은 8cm 더 넉넉해야 한다
+    best = lambda fit: min(("S", "M", "L", "XL"), key=lambda z: U.score("top", False, dict(chest=dict(S=48, M=51, L=54, XL=57)[z]), who, fit))
+    assert [best(x) for x in ("snug", "relaxed", "oversized")] == ["S", "M", "L"]      # 손님이 고른 핏에 따라 달라진다
+
+
+def test_one_size_first_then_the_rest(monkeypatch):
+    """맞는 사이즈 하나를 먼저 올리고 나머지를 만든다. 그사이 새 손님이 재면 앞 손님의 나머지는 만들지 않는다."""
+    import argparse, publish as U
+    ns = lambda **k: argparse.Namespace(**{**dict(person="z:f:163:58:89:74:96", member=None, fit="relaxed", outline=None, near=3), **k})
+    assert [n.get("near") for n in U.rounds(ns())] == [1, None] and list(U.rounds(ns(near=0))) == [{}] and list(U.rounds(ns(person=None))) == [{}]
+    monkeypatch.setattr(U, "member", lambda _: ("z:f:170:60:90:75:97", "snug", None)); assert [n.get("near") for n in U.rounds(ns(member="a@b.c"))] == [1]
+
+
+def test_사진을_찍은_뒤에_키나_몸무게를_고쳤으면_윤곽을_쓰지_않는다():
+    import pipeline as P
+    L = dict(levels=[.2 + .05 * i for i in range(20)], frontWidthCm=[30.0] * 20, sideDepthCm=[20.0] * 20); info = dict(sex="female", heightCm=167, weightKg=57.5, age=30)
+    row = dict(sex="female", height_cm=167.0, weight_kg=57.5, age=30, photo=dict(info=info, armLengthCm=None, outline=L)); assert U.outline(row) == L
+    assert U.outline(dict(row, weight_kg=60.0)) is None and U.outline(dict(row, photo=None)) is None
+    assert U.outline(dict(row, photo=dict(info=info, outline=dict(L, levels=[1])))) is None and U.outline(dict(row, photo=dict(info=info, outline=None))) is None
+    b = U.person("z:f:167:57:84:70:92"); assert P.body_path(b) != P.body_path(b | dict(outline=L)) != P.body_path(b | dict(outline=dict(L, sideDepthCm=[21.0] * 20)))      # 사진을 다시 찍으면 몸도 새로 만든다
+
+
+def test_윤곽은_몸통_모양만_바꾸고_팔과_머리는_그대로_둔다():
+    import numpy as np
+    pytest.importorskip("anny"); from make_body import torso
+    a = np.linspace(0, 2 * np.pi, 72, endpoint=False); y = np.arange(0, 1.7, .01); v = np.array([[.15 * np.cos(q), h, .10 * np.sin(q)] for h in y for q in a]); arm = v + [.5, 0, 0]
+    line = dict(levels=[.2 + .05 * i for i in range(20)], frontWidthCm=[33.0] * 20, sideDepthCm=[18.0] * 20)
+    o = torso(np.vstack([v, arm]), np.r_[np.ones(len(v)), np.zeros(len(arm))], 1.35, .9, line); n = len(v); at = np.abs(v[:, 1] - 1.05) < .005
+    assert np.allclose(o[n:], arm) and np.allclose(o[:n][v[:, 1] > 1.35], v[v[:, 1] > 1.35], atol=1e-3)
+    w, d = np.ptp(o[:n][at], 0)[[0, 2]]; assert abs(w / d - 33 / 18) < .05      # 사진의 납작한 정도를 따른다
+
+
+def test_고른_사이즈를_가운데로_옆_사이즈를_고른다():
+    assert U.around(["S", "M", "L", "XL"], "M") == ["M", "L", "S", "XL"] and U.around(["S", "M"], "M") == ["M", "S"] and U.tidy_size("S(28)") == "S-28"
+
+
+def test_다음_손님에게_앞_손님의_옷이_남지_않는다(tmp_path):
+    p, i, f = lists(); p["products"][A] = dict(garment=A, bodies=["z"]); p["products"][B] = dict(garment=B, bodies=["f", "z"]); p["bodies"].append(dict(id="z", sex="female", heightCm=165)); i["items"] |= {f"z/{A}_M": {}, f"f/{B}_M": {}}
+    i["products"] = [dict(id=A, by=dict(z=["M"]), g="z"), dict(id=B, by=dict(f=["M"], z=["M"]), g="zf")]; i["skirts"] = [dict(id="s", g=["f", "z"]), dict(id="t", g=["z"])]
+    (tmp_path / "3d/out").mkdir(parents=True); (tmp_path / "3d/products.json").write_text(json.dumps(p)); (tmp_path / "3d/out/items.json").write_text(json.dumps(i)); U.forget(U.Box(str(tmp_path)), "z", tmp_path)
+    P, I = (json.loads((tmp_path / "3d" / n).read_text()) for n in ("products.json", "out/items.json"))
+    assert A not in P["products"] and P["products"][B]["bodies"] == ["f"] and "z" not in [b["id"] for b in P["bodies"]] and not [k for k in I["items"] if k[0] == "z"]
+    assert [x["id"] for x in I["products"]] == [B] and I["skirts"] == [dict(id="s", g=["f"])]

@@ -30,3 +30,8 @@ artifacts/
 
 # publish.py가 만든 3D와 올린 기록
 out_db/
+
+# 손님 몸과 그 몸에 입힌 옷 (개인 정보라 올리지 않는다)
+bodies/[a-eg-jln-z]_*.glb
+store_db_*/
+out_db_*/
