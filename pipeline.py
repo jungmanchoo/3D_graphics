@@ -68,7 +68,7 @@ class Store:
 PLEAT = re.compile("플리츠|주름|pleat|테니스|tennis", re.I)      # 화면이 주름을 접어 재단하는 치마
 
 def body_path(b, folder=ROOT / "bodies"):
-    return folder / f"{b['id']}_{b['height']:g}_{b['weight']:g}{'_w%g' % b['waist'] if b.get('waist') else ''}{'_a%g' % b['age'] if b.get('age') else ''}{''.join('_%s%g' % (k[0], b[k]) for k in ('chest', 'hip', 'arm') if b.get(k))}.glb"
+    return folder / f"{b['id']}_{b['height']:g}_{b['weight']:g}{'_w%g' % b['waist'] if b.get('waist') else ''}{'_a%g' % b['age'] if b.get('age') else ''}{''.join('_%s%g' % (k[0], b[k]) for k in ('chest', 'hip', 'arm') if b.get(k))}{'_o' + sha(json.dumps(b['outline'], sort_keys=True))[:8] if b.get('outline') else ''}.glb"
 
 
 def girths(b):
@@ -85,6 +85,7 @@ def body_glb(b):
         for k, v in girths(b).items():
             cmd += [f"--set_{k}", str(v)]
         if b.get("arm"): cmd += ["--set_arm", str(b["arm"])]
+        if b.get("outline"): cmd += ["--outline", json.dumps(b["outline"])]
         subprocess.run(cmd, check=True, stdout=sys.stderr); os.replace(str(p) + ".tmp", p)
     return dict(b, glb=str(p), sha=file_sha(p))
 

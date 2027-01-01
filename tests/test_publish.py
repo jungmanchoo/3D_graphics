@@ -61,7 +61,7 @@ def test_회원이_저장한_치수를_읽는다(monkeypatch):
     import contextlib, types, from_db
     row = dict(sex="female", height_cm=167.0, weight_kg=57.5, cm=dict(chest_girth=86.0, hip_girth=94.2, inseam=75.0))
     fake = lambda got: lambda: contextlib.nullcontext(types.SimpleNamespace(execute=lambda *_: types.SimpleNamespace(fetchone=lambda: got)))
-    monkeypatch.setattr(from_db, "connect", fake(row)); who, fit = U.member("a@b.c"); assert fit == "relaxed"
+    monkeypatch.setattr(from_db, "connect", fake(row)); who, fit, line = U.member("a@b.c"); assert fit == "relaxed" and line is None
     assert who == "z:f:167:57.5:86::94.2" and U.person(who)["hip"] == 94.2 and "waist" not in U.person(who)
     monkeypatch.setattr(from_db, "connect", fake(None))
     with pytest.raises(ValueError): U.member("a@b.c")
@@ -101,6 +101,25 @@ def test_near_keeps_the_sizes_the_site_recommends(tmp_path):
 def test_one_size_first_then_the_rest(monkeypatch):
     """맞는 사이즈 하나를 먼저 올리고 나머지를 만든다. 그사이 새 손님이 재면 앞 손님의 나머지는 만들지 않는다."""
     import argparse, publish as U
-    ns = lambda **k: argparse.Namespace(**{**dict(person="z:f:163:58:89:74:96", member=None, fit="relaxed", near=3), **k})
+    ns = lambda **k: argparse.Namespace(**{**dict(person="z:f:163:58:89:74:96", member=None, fit="relaxed", outline=None, near=3), **k})
     assert [n.get("near") for n in U.rounds(ns())] == [1, None] and list(U.rounds(ns(near=0))) == [{}] and list(U.rounds(ns(person=None))) == [{}]
-    monkeypatch.setattr(U, "member", lambda _: ("z:f:170:60:90:75:97", "snug")); assert [n.get("near") for n in U.rounds(ns(member="a@b.c"))] == [1]
+    monkeypatch.setattr(U, "member", lambda _: ("z:f:170:60:90:75:97", "snug", None)); assert [n.get("near") for n in U.rounds(ns(member="a@b.c"))] == [1]
+
+
+def test_사진을_찍은_뒤에_키나_몸무게를_고쳤으면_윤곽을_쓰지_않는다():
+    import pipeline as P
+    L = dict(levels=[.2 + .05 * i for i in range(20)], frontWidthCm=[30.0] * 20, sideDepthCm=[20.0] * 20); info = dict(sex="female", heightCm=167, weightKg=57.5, age=30)
+    row = dict(sex="female", height_cm=167.0, weight_kg=57.5, age=30, photo=dict(info=info, armLengthCm=None, outline=L)); assert U.outline(row) == L
+    assert U.outline(dict(row, weight_kg=60.0)) is None and U.outline(dict(row, photo=None)) is None
+    assert U.outline(dict(row, photo=dict(info=info, outline=dict(L, levels=[1])))) is None and U.outline(dict(row, photo=dict(info=info, outline=None))) is None
+    b = U.person("z:f:167:57:84:70:92"); assert P.body_path(b) != P.body_path(b | dict(outline=L)) != P.body_path(b | dict(outline=dict(L, sideDepthCm=[21.0] * 20)))      # 사진을 다시 찍으면 몸도 새로 만든다
+
+
+def test_윤곽은_몸통_모양만_바꾸고_팔과_머리는_그대로_둔다():
+    import numpy as np
+    pytest.importorskip("anny"); from make_body import torso
+    a = np.linspace(0, 2 * np.pi, 72, endpoint=False); y = np.arange(0, 1.7, .01); v = np.array([[.15 * np.cos(q), h, .10 * np.sin(q)] for h in y for q in a]); arm = v + [.5, 0, 0]
+    line = dict(levels=[.2 + .05 * i for i in range(20)], frontWidthCm=[33.0] * 20, sideDepthCm=[18.0] * 20)
+    o = torso(np.vstack([v, arm]), np.r_[np.ones(len(v)), np.zeros(len(arm))], 1.35, .9, line); n = len(v); at = np.abs(v[:, 1] - 1.05) < .005
+    assert np.allclose(o[n:], arm) and np.allclose(o[:n][v[:, 1] > 1.35], v[v[:, 1] > 1.35], atol=1e-3)
+    w, d = np.ptp(o[:n][at], 0)[[0, 2]]; assert abs(w / d - 33 / 18) < .05      # 사진의 납작한 정도를 따른다

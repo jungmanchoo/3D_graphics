@@ -79,18 +79,32 @@ def person(text):
     return dict(id=i, wears=sex, label="손님 체형", gender=int(sex == "f"), height=n[0], weight=n[1], **{k: v for k, v in zip(("chest", "waist", "hip"), n[2:5]) if v})
 
 
-BODY = """select p.sex::text sex, p.height_cm, p.weight_kg, p.preference::text fit,
+BODY = """select p.sex::text sex, p.height_cm, p.weight_kg, p.age, p.preference::text fit,
     (select json_object_agg(part, cm) from (select distinct on (part) part::text part, cm from body_measurements where user_id = p.user_id and source in ('tape', 'photo') order by part, (source = 'tape') desc) m) cm
     from body_profiles p join users u on u.id = p.user_id where u.email = %s"""
 
 
+PHOTO = "select p.photo_only photo from body_profiles p join users u on u.id = p.user_id where u.email = %s"
+
+
 def member(email, letter="z"):
-    """회원이 저장한 치수 -> (--person에 넣는 글, 고른 핏). 줄자로 잰 값을 사진으로 잰 값보다 먼저 쓴다. 치수를 화면에 적지 않는다."""
+    """회원이 저장한 치수 -> (--person에 넣는 글, 고른 핏, 사진에서 잰 윤곽). 줄자로 잰 값을 사진으로 잰 값보다 먼저 쓴다. 치수를 화면에 적지 않는다."""
     from from_db import connect
     with connect() as db: p = db.execute(BODY, [email]).fetchone()
     if not p: raise ValueError("그 이메일의 회원이 없거나 체형을 아직 저장하지 않음")
+    try:
+        with connect() as db: p = dict(p, **(db.execute(PHOTO, [email]).fetchone() or {}))
+    except Exception as e: print(f"몸     사진에서 잰 윤곽을 읽지 못해 둘레만 씀 ({type(e).__name__})", flush=True)      # 윤곽이 없어도 옷은 입힌다
     cm = p["cm"] or {}; g = lambda v: f"{v:g}" if v else ""
-    return ":".join([letter, p["sex"][0], g(p["height_cm"]), g(p["weight_kg"]), *(g(cm.get(k)) for k in ("chest_girth", "waist_girth", "hip_girth"))]), p.get("fit") or "relaxed"
+    return ":".join([letter, p["sex"][0], g(p["height_cm"]), g(p["weight_kg"]), *(g(cm.get(k)) for k in ("chest_girth", "waist_girth", "hip_girth"))]), p.get("fit") or "relaxed", outline(p)
+
+
+def outline(p):
+    """사진에서 잰 몸통의 너비와 두께 20곳. 사진을 찍은 뒤에 키나 몸무게를 고쳤거나 모양이 틀리면 쓰지 않는다."""
+    s = p.get("photo") or {}; i, o = s.get("info") or {}, s.get("outline") or {}; L = [o.get(k) for k in ("levels", "frontWidthCm", "sideDepthCm")]
+    if (i.get("sex"), i.get("heightCm"), i.get("weightKg"), i.get("age")) != (p["sex"], p["height_cm"], p["weight_kg"], p.get("age")): return None
+    if not all(isinstance(x, list) and len(x) == 20 and all(isinstance(v, (int, float)) and v > 0 for v in x) for x in L): return None
+    return dict(zip(("levels", "frontWidthCm", "sideDepthCm"), L))
 
 
 def alias(D, linked, out):
@@ -194,7 +208,7 @@ def once(a, log=print):
     if not a.no_db: run("from_db.py", "--new", *(["--review"] if a.review else []), "--out", a.products)
     under(box, log=log)
     linked = box.get("3d/products.json", work)["products"]; todo = fresh(a.products, linked, work / "todo", a.again or bool(a.person), a.only.split(",") if a.only else (), a.both)
-    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8")); cfg["bodies"] = bodies = [person(a.person)] if a.person else [b for b in cfg["bodies"] if b["id"] in SEX]; (work / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")      # 아동 체형은 아직 사이트에 없다
+    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8")); cfg["bodies"] = bodies = [person(a.person) | (dict(outline=a.outline) if a.outline else {})] if a.person else [b for b in cfg["bodies"] if b["id"] in SEX]; (work / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")      # 아동 체형은 아직 사이트에 없다
     if a.near and a.person: near(todo, bodies[0], a.near, log, a.fit)
     pipe = ("pipeline.py", "--store", a.store, "--config", work / "config.json")
     subprocess.run([py, *map(str, (*pipe, "sync", "--products", todo, "--jobs", a.jobs))], cwd=ROOT)      # 한 벌이 실패해도 나머지는 올린다
@@ -227,7 +241,7 @@ def rounds(a):
     """손님 몸에는 맞는 사이즈 하나를 먼저 만들어 올리고, 손님이 입어 보는 동안 나머지를 만든다. 먼저 만든 것은 다시 만들지 않는다."""
     if not a.person or a.near < 2: yield {}; return
     print("먼저   맞는 사이즈 하나", flush=True); yield dict(near=1, no_comfort=True)
-    if a.member and member(a.member) != (a.person, a.fit): print("멈춤   그사이 새로 잰 손님이 있어 나머지는 만들지 않음", flush=True); return
+    if a.member and member(a.member) != (a.person, a.fit, a.outline): print("멈춤   그사이 새로 잰 손님이 있어 나머지는 만들지 않음", flush=True); return
     print("보기   사이트를 새로고침하면 나옴. 이어서 옆 사이즈를 만듦", flush=True); yield dict(no_db=True)
 
 
@@ -238,15 +252,16 @@ def main():
     ap.add_argument("--review", action="store_true", help="DB에서 아직 확인 전인 상품도 만듦"); ap.add_argument("--no-db", action="store_true", help="products 폴더에 있는 옷만"); ap.add_argument("--no-comfort", action="store_true"); ap.add_argument("--near", type=int, default=0, metavar="개수", help="--person, --member에서 몸에 맞는 사이즈부터 이만큼만 만듦"); ap.add_argument("--fit", choices=list(EASE), default="relaxed", help="--near가 고르는 핏: 딱 맞게, 여유 있게, 넉넉하게. --member는 회원이 고른 핏을 씀"); ap.add_argument("--quick", action="store_true", help="착용감을 서기와 앉기만 계산")
     ap.add_argument("--products", type=Path, default=ROOT / "products_db"); ap.add_argument("--store", type=Path, default=ROOT / "store_db"); ap.add_argument("--out", type=Path, default=ROOT / "out_db"); a = ap.parse_args()
     a.products, a.store, a.out = (p.resolve() for p in (a.products, a.store, a.out))
+    a.outline = None
     if a.member: a.person = "z"
     if a.person: a.store, a.out = (p.with_name(f"{p.name}_{a.person[0]}") for p in (a.store, a.out))      # 손님 몸은 따로 둔다
     last = None
     while True:
         try:
-            if a.member: a.person, a.fit = member(a.member)
-            if not a.member or (a.person, a.fit) != last:
+            if a.member: a.person, a.fit, a.outline = member(a.member); print("몸     사진에서 잰 윤곽까지 씀" if a.outline else "몸     둘레만 씀(사진에서 잰 윤곽이 없음)", flush=True)
+            if not a.member or (a.person, a.fit, a.outline) != last:
                 for n in rounds(a): once(argparse.Namespace(**{**vars(a), **n}))
-                last = (a.person, a.fit); print("기다림" if a.watch else "끝남", flush=True)
+                last = (a.person, a.fit, a.outline); print("기다림" if a.watch else "끝남", flush=True)
         except (subprocess.CalledProcessError, OSError, ValueError, SystemExit) as e:
             print(f"멈춤: {e}", file=sys.stderr)
             if not a.watch: return 1
