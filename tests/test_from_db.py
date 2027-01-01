@@ -87,3 +87,14 @@ def test_겉옷은_상의처럼_만들고_두꺼운_겉옷은_건너뛴다():
     info = F.convert(dict(TOP, kind="outer", name="wool harrington jacket"))[0]; assert info["category"] == "top"
     for name in ("덕다운 점퍼", "padded jacket", "쉐르파 자켓", "후드 자켓"):
         with pytest.raises(Reject): F.convert(dict(TOP, kind="outer", name=name))
+
+
+def test_photo_from_s3(tmp_path, monkeypatch):
+    """사이트가 로그인을 물을 때는 aws CLI로 S3에서 사진을 받는다."""
+    import io, pytest, from_db as D
+    from PIL import Image
+    b = io.BytesIO(); Image.new("RGB", (4, 4)).save(b, "JPEG"); (tmp_path / "a b.jpg").write_bytes(b.getvalue())
+    aws = tmp_path / "aws"; aws.write_text(f'#!/bin/sh\n[ "$4" = "s3://통/original/photos/옷/a b.jpg" ] && cat "{tmp_path}/a b.jpg" || {{ echo 없음 >&2; exit 1; }}\n'); aws.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin"); monkeypatch.setenv("PHOTO_BASE", "s3://통/original/photos")
+    assert D.photo("/photos/옷/a%20b.jpg") == (b.getvalue(), ".jpg")
+    with pytest.raises(D.Reject): D.photo("/photos/없는것.jpg")
