@@ -2,6 +2,7 @@
 
     python publish.py --s3 s3://버킷/original/photos                새 옷만 한 번
     python publish.py --s3 s3://버킷/original/photos --watch 10     10분마다 새 옷을 찾아 되풀이
+    python publish.py --s3 s3://버킷/original/photos --person z:f:167:57:84:70:92    손님 치수로 만든 몸에 입히기
     python publish.py --s3 ./어느폴더 --no-db                       S3 대신 폴더에 올려 보기(시험용)
 
 순서: from_db.py(사진과 치수) -> pipeline.py sync(옷 만들기) -> 3D와 목록 올리기 -> comfort/shop.py(착용감) -> 착용감 올리기.
@@ -49,32 +50,68 @@ def tidy(out):
     (out / "items.json").write_text(json.dumps(D, ensure_ascii=False), encoding="utf-8"); return D
 
 
+def extra(bodies):
+    """손님 몸처럼 나중에 더한 체형. 같은 글자로 다시 올리면 새 몸으로 바꾼다."""
+    return {b["id"] for b in bodies if b["id"] not in SEX}
+
+
+def join(old, new, mine):
+    """같은 옷에 다른 체형으로 만든 것이 있으면 남긴다."""
+    if not old or "by" not in old: return new
+    by = {b: z for b, z in old["by"].items() if b not in mine} | new["by"]; return dict(new, by=by, g="".join(sorted(by, reverse=True)), sizes=list(dict.fromkeys([z for s in by.values() for z in s])))
+
+
+def person(text):
+    """"z:f:167:57:84:70:92" -> 손님 체형. 뒤의 셋(가슴, 허리, 엉덩이)은 비워도 된다."""
+    i, sex, *n = text.split(":"); n = [float(x) if x else None for x in n] + [None] * 5
+    if not re.fullmatch("[a-z]", i) or i in "fmk" or sex not in SEX or not n[0] or not n[1]: raise ValueError("--person은 글자:성별(f/m):키:몸무게:가슴:허리:엉덩이 꼴. 글자는 f, m, k가 아닌 소문자 하나")
+    return dict(id=i, wears=sex, label="손님 체형", gender=int(sex == "f"), height=n[0], weight=n[1], **{k: v for k, v in zip(("chest", "waist", "hip"), n[2:5]) if v})
+
+
+def alias(D, linked, out):
+    """이미 다른 번호의 3D로 이어진 상품은 그 번호로 바꾼다. 그래야 있던 옷에 체형만 더해진다."""
+    for p in D["products"]:
+        g = linked.get(p["id"][:36], {}).get("garment", p["id"])
+        if g == p["id"]: continue
+        for b, sizes in p["by"].items():
+            for z in sizes:
+                a, c = f"{b}/{p['id']}_{z}", f"{b}/{g}_{z}"; os.replace(out / f"{a}.glb", out / f"{c}.glb"); D["items"][c] = dict(D["items"].pop(a), sku=f"{g}_{z}")
+        p["id"] = g
+    (out / "items.json").write_text(json.dumps(D, ensure_ascii=False), encoding="utf-8"); return D
+
+
 def merge(D, bodies, products, items, fitting):
     """세 목록에 새 옷을 더한다. 같은 옷은 새것으로 바꾸고 나머지는 건드리지 않는다. 더한 옷의 번호를 돌려준다."""
-    new = {p["id"] for p in D["products"]} | {s["id"] for s in D["skirts"]}
-    for k in [k for k in items["items"] if k.split("/", 1)[1].rsplit("_", 1)[0] in new]: del items["items"][k]
-    items["products"] = [p for p in items["products"] if p["id"] not in new] + D["products"]
+    new = {p["id"] for p in D["products"]} | {s["id"] for s in D["skirts"]}; mine = {k.split("/", 1)[0] for k in D["items"]}; old = {p["id"]: p for p in items["products"]}; link = {v["garment"]: k for k, v in products["products"].items()}
+    for k in [k for k in items["items"] if k.split("/", 1)[0] in mine and k.split("/", 1)[1].rsplit("_", 1)[0] in new]: del items["items"][k]
+    items["products"] = [p for p in items["products"] if p["id"] not in new] + [join(old.get(p["id"]), p, mine) for p in D["products"]]
     items["skirts"] = [s for s in items.get("skirts", []) if s["id"] not in new] + D["skirts"]
     items["items"].update(D["items"])
     have = {b["id"] for b in products["bodies"]}; used = set()
     for p in [dict(id=p["id"], b=sorted(p["by"])) for p in D["products"]] + [dict(id=s["id"], b=s["g"]) for s in D["skirts"]]:
+        if p["id"] in link:                                 # 이미 이어진 옷에는 체형만 더한다
+            g = products["products"][link[p["id"]]]; g["bodies"] = [b for b in g["bodies"] if b not in mine] + p["b"]; used |= set(p["b"]); continue
         m = UUID.match(p["id"])
         if not m or not p["b"]: continue
         if p["id"] != m[0] and products["products"].get(m[0], {}).get("garment", p["id"]) not in new: continue      # 색이 여럿이면 먼저 올린 색을 지킨다
         if products["products"].get(m[0], {}).get("garment") in new - {p["id"]}: continue
         products["products"][m[0]] = dict(garment=p["id"], bodies=p["b"]); used |= set(p["b"])
-    products["bodies"] += [dict(id=b["id"], sex=SEX[b["id"]], heightCm=b["height"]) for b in bodies if b["id"] in used - have]
+    here = {b["id"]: dict(id=b["id"], sex=SEX[b.get("wears", b["id"])], heightCm=b["height"]) for b in bodies if b["id"] in used}
+    products["bodies"] = [here.pop(b["id"], b) if b["id"] in extra(bodies) else b for b in products["bodies"]] + [v for k, v in here.items() if k not in have]
+    items["bodies"] = [b for b in items.get("bodies", []) if b[0] not in extra(bodies)] + [[b["id"], b["label"]] for b in bodies if b["id"] in extra(bodies)]
     fitting["outer"] = fitting.get("outer", []) + [p["id"] for p in D["products"] if p["kind"] == "top" and OUTER.search(p["name"]) and p["id"] not in fitting.get("outer", [])]
     return new
 
 
-def fresh(src, linked, to):
+def fresh(src, linked, to, every=False, only=(), both=False):
     """아직 사이트에 3D가 없는 상품의 폴더만 모은다. 다른 방법으로 이미 연결한 옷을 새로 만들어 바꾸지 않는다."""
     shutil.rmtree(to, ignore_errors=True); to.mkdir(parents=True)
     for d in sorted(src.iterdir()) if src.exists() else []:
         if not d.is_dir() or d.name.startswith("."): continue
         m = UUID.match(d.name); g = linked.get(m[0], {}).get("garment") if m else None
-        if g is None or UUID.match(g): (to / d.name).symlink_to(d, target_is_directory=True)
+        if only and not (m and m[0] in only) or not (every or g is None or UUID.match(g)): continue
+        if not both: (to / d.name).symlink_to(d, target_is_directory=True); continue
+        shutil.copytree(d, to / d.name); f = to / d.name / "product.json"; j = json.loads(f.read_text(encoding="utf-8")); f.write_text(json.dumps(dict(j, gender="fm"), ensure_ascii=False), encoding="utf-8")
     return to
 
 
@@ -93,15 +130,15 @@ def once(a, log=print):
     py = sys.executable; run = lambda *c: subprocess.run([py, *map(str, c)], cwd=ROOT, check=True)
     work = a.out; work.mkdir(parents=True, exist_ok=True); note = work / "published.json"; state = json.loads(note.read_text()) if note.is_file() else {}; box = Box(a.s3); save = lambda: note.write_text(json.dumps(state)); t0 = time.time()
     if not a.no_db: run("from_db.py", "--new", "--out", a.products)
-    todo = a.products if a.again else fresh(a.products, box.get("3d/products.json", work)["products"], work / "todo")
-    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8")); cfg["bodies"] = bodies = [b for b in cfg["bodies"] if b["id"] in SEX]; (work / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")      # 아동 체형은 아직 사이트에 없다
+    linked = box.get("3d/products.json", work)["products"]; todo = fresh(a.products, linked, work / "todo", a.again or bool(a.person), a.only.split(",") if a.only else (), a.both)
+    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8")); cfg["bodies"] = bodies = [person(a.person)] if a.person else [b for b in cfg["bodies"] if b["id"] in SEX]; (work / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")      # 아동 체형은 아직 사이트에 없다
     pipe = ("pipeline.py", "--store", a.store, "--config", work / "config.json")
     subprocess.run([py, *map(str, (*pipe, "sync", "--products", todo, "--jobs", a.jobs))], cwd=ROOT)      # 한 벌이 실패해도 나머지는 올린다
     st = P.Store(a.store); wait = [p for p in st.products() if p["state"] == "review"]; ok = set(a.ok.split(",")) if a.ok else set()
     for p in [p for p in wait if a.ok == "all" or p["id"] in ok]: run(*pipe, "approve", p["id"])
     for p in st.products():
         if p["state"] in ("review", "failed"): log(f"{'확인 필요' if p['state'] == 'review' else '못 만듦'} {p['id']} {p['message'] or ''}")
-    run(*pipe, "demo", "--out", work); D = tidy(work); t1 = time.time()
+    run(*pipe, "demo", "--out", work); D = tidy(work); D = alias(D, linked, work) if a.person else D; t1 = time.time()
     skip = set(a.skip.split(",")) if a.skip else set()
     D["products"] = [p for p in D["products"] if p["id"] not in skip]; D["skirts"] = [s for s in D["skirts"] if s["id"] not in skip]; D["items"] = {k: v for k, v in D["items"].items() if k.split("/", 1)[1].rsplit("_", 1)[0] not in skip}
     if not D["items"]: log("올릴 옷이 없음"); return 0
@@ -125,9 +162,11 @@ def once(a, log=print):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--s3", required=True, help="s3://버킷/original/photos"); ap.add_argument("--watch", type=float, metavar="분"); ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2)); ap.add_argument("--ok", default="", help="눈으로 확인한 상품번호(쉼표로). all이면 확인 필요인 옷을 모두 올림"); ap.add_argument("--again", action="store_true", help="이미 사이트에 다른 3D가 있는 상품도 새로 만들어 바꿈"); ap.add_argument("--skip", default="", help="올리지 않을 상품번호(쉼표로)")
+    ap.add_argument("--person", metavar="z:f:167:57:84:70:92", help="이 치수의 몸을 만들어 옷을 입힘. 글자:성별:키:몸무게:가슴:허리:엉덩이"); ap.add_argument("--only", default="", help="이 상품번호만(쉼표로)"); ap.add_argument("--both", action="store_true", help="남성 옷과 여성 옷을 가리지 않고 입힘")
     ap.add_argument("--no-db", action="store_true", help="products 폴더에 있는 옷만"); ap.add_argument("--no-comfort", action="store_true")
     ap.add_argument("--products", type=Path, default=ROOT / "products_db"); ap.add_argument("--store", type=Path, default=ROOT / "store_db"); ap.add_argument("--out", type=Path, default=ROOT / "out_db"); a = ap.parse_args()
-    a.products, a.store, a.out = a.products.resolve(), a.store.resolve(), a.out.resolve()
+    a.products, a.store, a.out = (p.resolve() for p in (a.products, a.store, a.out))
+    if a.person: a.store, a.out = (p.with_name(f"{p.name}_{a.person[0]}") for p in (a.store, a.out))      # 손님 몸은 따로 둔다
     while True:
         try: once(a)
         except (subprocess.CalledProcessError, OSError, ValueError) as e:

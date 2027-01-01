@@ -68,7 +68,12 @@ class Store:
 PLEAT = re.compile("플리츠|주름|pleat|테니스|tennis", re.I)      # 화면이 주름을 접어 재단하는 치마
 
 def body_path(b, folder=ROOT / "bodies"):
-    return folder / f"{b['id']}_{b['height']:g}_{b['weight']:g}{'_w%g' % b['waist'] if b.get('waist') else ''}{'_a%g' % b['age'] if b.get('age') else ''}.glb"
+    return folder / f"{b['id']}_{b['height']:g}_{b['weight']:g}{'_w%g' % b['waist'] if b.get('waist') else ''}{'_a%g' % b['age'] if b.get('age') else ''}{''.join('_%s%g' % (k[0], b[k]) for k in ('chest', 'hip', 'arm') if b.get(k))}.glb"
+
+
+def girths(b):
+    """가슴이나 엉덩이를 잰 손님은 허리까지 함께 그 둘레로 맞춘다. 허리만 있으면 체형 계수로 맞추는 것으로 충분하다."""
+    return {k: b[k] for k in ("chest", "waist", "hip") if b.get(k)} if b.get("chest") or b.get("hip") else {}
 
 
 def body_glb(b):
@@ -77,6 +82,9 @@ def body_glb(b):
         cmd = [sys.executable, str(ROOT / "make_body.py"), "--rig", str(ROOT / "bodies/rig.glb"), "--out", str(p) + ".tmp"]
         for k in ("height", "weight", "gender", "waist", "age"):
             cmd += [f"--{k}", str(b[k])] if b.get(k) is not None else []
+        for k, v in girths(b).items():
+            cmd += [f"--set_{k}", str(v)]
+        if b.get("arm"): cmd += ["--set_arm", str(b["arm"])]
         subprocess.run(cmd, check=True, stdout=sys.stderr); os.replace(str(p) + ".tmp", p)
     return dict(b, glb=str(p), sha=file_sha(p))
 
@@ -321,14 +329,16 @@ def serve(st_path, port):
                     return self.send(200, f.read_bytes(), "model/gltf-binary") if f.suffix == ".glb" and f.exists() else self.send(404, b"{}")
                 if u.path != "/fit":
                     return self.send(404, b"{}")
-                hgt, wgt, g = float(q["height"]), float(q["weight"]), q["gender"]; w = float(q["waist"]) if q.get("waist") else None
+                hgt, wgt, g = float(q["height"]), float(q["weight"]), q["gender"]; w = float(q["waist"]) if q.get("waist") else None; more = {k: float(q[k]) for k in ("chest", "hip", "arm") if q.get(k)}
                 if g not in ("f", "m", "k") or not ((100 <= hgt <= 165 and 14 <= wgt <= 70) if g == "k" else 140 <= hgt <= 200 and 35 <= wgt <= 160 and (w is None or 50 <= w <= 150)):
                     raise ValueError("성별은 f/m/k(아동), 키 140~200cm·체중 35~160kg(아동 100~165cm·14~70kg), 허리 50~150cm만 지원")
+                if any(not a <= more.get(k, a) <= z for k, a, z in (("chest", 60, 150), ("hip", 60, 150), ("arm", 35, 75))):
+                    raise ValueError("가슴과 엉덩이는 60~150cm, 팔 길이(어깨~손목)는 35~75cm만 지원")
                 t = time.perf_counter()
                 with one:
-                    b = dict(id=g, label=f"{hgt:g}cm/{wgt:g}kg", gender=KID["gender"] if g == "k" else int(g == "f"), height=hgt, weight=wgt, waist=w, age=KID["age"] if g == "k" else None); p = body_path(b); new = not p.exists()
+                    b = dict(id=g, label=f"{hgt:g}cm/{wgt:g}kg", gender=KID["gender"] if g == "k" else int(g == "f"), height=hgt, weight=wgt, waist=w, age=KID["age"] if g == "k" else None, **more); p = body_path(b); new = not p.exists()
                     if new:
-                        make_body.build(hgt, wgt, b["gender"], w, str(p) + ".tmp", str(ROOT / "bodies/rig.glb"), b["age"] or 2 / 3); os.replace(str(p) + ".tmp", p)
+                        make_body.build(hgt, wgt, b["gender"], w, str(p) + ".tmp", str(ROOT / "bodies/rig.glb"), b["age"] or 2 / 3, girths=girths(b), arm_cm=b.get("arm")); os.replace(str(p) + ".tmp", p)
                     t1 = time.perf_counter(); r = get(Store(st_path), q["product"], q["size"], dict(b, glb=str(p), sha=file_sha(p)))
                 r.update(glb="/asset/" + Path(r["glb"]).name, avatar_new=new, avatar_seconds=round(t1 - t, 2), garment_seconds=round(time.perf_counter() - t1, 2))
                 self.send(200, json.dumps(r, ensure_ascii=False).encode())
